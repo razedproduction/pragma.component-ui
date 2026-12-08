@@ -1,0 +1,19 @@
+[package]
+name = "pragma_ui_test"
+description = "Headless test harness for pragma UI: deterministic frames, queries by key path, role, text or selector, scripted input per user, snapshot dumps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+# Unpublished until the API review (DECISIONS.md #4).
+publish = false
+
+[dependencies]
+pragma_ui_runtime = { workspace = true }
+
+[lints]
+workspace = true

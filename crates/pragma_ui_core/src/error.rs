@@ -13,7 +13,7 @@ use pragma_core::base::BaseError;
 /// use pragma_ui_core::UiError;
 /// use pragma_ui_core::pragma_core::base::{BaseError, HandlePool};
 ///
-/// // Errors of pragma_core's handle pools (the UI's ids live in them) convert with `?`.
+/// // Errors of pragma_core's primitives convert with `?`; a stale id is one of them.
 /// fn stale() -> Result<(), UiError> {
 ///     let mut pool = HandlePool::new();
 ///     let id = pool.insert("node")?;

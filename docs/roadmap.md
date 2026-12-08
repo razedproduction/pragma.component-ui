@@ -37,23 +37,39 @@ pragma.component-renderer first. M6 also needs the renderer's UI path (renderer 
 - [x] Docs: README, architecture (the design), roadmap, DECISIONS, CONTRIBUTING, CHANGELOG
 - [x] **Decisions:** games and tools (#8), the hybrid paradigm (#9), Rust with style data (#10),
       neutral output with a renderer bridge (#12), and the design decisions #11, #13–#36
+- [x] Reliability and scalability review: #37–#55 (own ids and keys, commands without id
+      reservation, transactional handlers, bounded caches and unit budgets, untrusted text, large
+      coordinates, users, screen stack, async resources, cascade origins, UI materials, versioned
+      formats, warning codes, the test harness, GPU state loss, cross-platform determinism, rope
+      buffers, the extension surface); the `pragma_ui_test` crate (3)
 
 ## M1 — Core (0.1.0)
 
 - [ ] Geometry, color (sRGB and linear), lengths and units, edges and corners
-- [ ] Node tree: SoA tables, `NodeId` on `HandlePool`, node kinds, parent and sibling links,
-      dirty bits per stage, iterative traversal, limits on depth and count
+- [ ] Ids: own generational allocator with iteration and `to_bits` (DECISIONS #37); `NodeKey`s
+      and key paths
+- [ ] Node tree: SoA tables, node kinds, parent and sibling links, dirty bits per stage,
+      iterative traversal, limits on depth and count
 - [ ] Behaviors: the trait, attachment, ownership and disposal with the node
 - [ ] Reactive runtime: signals, memos, effects in an arena; batched, topological, ordered flush;
       settle limit; disposal with the owner node
-- [ ] `UiCommands` with reserved ids; `UiInput`, `UiOutput` and `UiReport` types
+- [ ] `UiCommands` with local ids and receipts, applied in hand-over order (DECISIONS #38);
+      `UiInput` (with `UserId`, DECISIONS #44), `UiOutput` and `UiReport` types
+- [ ] Transactional `Cx`: staged changes committed on success, discarded on panic or error;
+      behaviors moved out while running; deferred self-despawn (DECISIONS #39)
+- [ ] `UiWarning` with stable codes, key paths and source locations (DECISIONS #50)
+- [ ] Memory budgets and limits in `UiSettings`; the bounded-cache building block with LRU
+      eviction and counters (DECISIONS #40)
 - [ ] `Ui::frame`: the eight stages as a skeleton (stages 4–7 trivially pass-through), dirty-only
       visits, an idle frame that does nothing
-- [ ] Determinism contract (DECISIONS #31): time from `UiInput`, ordered flushes, fixed chunking
+- [ ] Determinism contract (DECISIONS #31, #53): time from `UiInput`, ordered flushes, fixed
+      chunking, `libm` for transcendental functions
 - [ ] `UiSettings` structure; profiling scopes, counters, `tracing` spans (DECISIONS #35)
 - [ ] Panic containment around behaviors and effects, quarantine and `retry` (DECISIONS #30)
 - [ ] Tests: the reactive runtime against a naive recompute-all oracle (proptest); disposal leaves
       nothing behind; an allocation-free idle frame
+- [ ] `pragma_ui_test`: `UiTester` stepping frames, queries by key path, tree dumps (DECISIONS #51)
+- [ ] Tests: a panicking handler leaves the tree exactly as before it ran
 - [ ] Example `ui_sim`: a tree driven by signals and commands, a per-frame report hash equal on 1
       and N workers
 
@@ -64,15 +80,19 @@ pragma.component-renderer first. M6 also needs the renderer's UI path (renderer 
       boundaries in fixed chunks
 - [ ] Scale modes (`Constant`, `Reference`), physical pixel snapping, safe areas, RTL mirroring
       (DECISIONS #22)
-- [ ] Scroll containers: content size, offsets, clipping
+- [ ] Scroll containers: `f64` offsets and extents, window-relative `f32` content, clipping
+      (DECISIONS #43)
+- [ ] Progressive mounting and per-frame unit budgets (DECISIONS #41)
 - [ ] `DrawList` primitives; tessellation with feathered AA: rounded rectangles, borders, shadows,
       gradients, images, 9-slice; error-bounded corners (DECISIONS #23)
-- [ ] `UiMesh`: vertices, indices, batches with texture, clip and kind; batch merging; per-node
-      caches; layers moved without retessellation; damage list
+- [ ] `UiMesh` (versioned, DECISIONS #49): vertices, indices, batches with texture, clip and kind
+      (including `Material`, DECISIONS #48); batch merging; per-node caches; layers moved without
+      retessellation; damage list; `invalidate_output` (DECISIONS #52)
 - [ ] Images: `add_image` with decoded RGBA, small images packed into atlases, external textures
 - [ ] `UiRecorder` and replay; per-frame mesh hashes (DECISIONS #31)
 - [ ] Tests: layout against Taffy on the shared subset (proptest); snapping never gaps or overlaps
-      adjacent boxes; tessellation invariants (no degenerate batches, clip respected)
+      adjacent boxes; tessellation invariants (no degenerate batches, clip respected); mesh hashes
+      equal on the Windows and Linux runners
 - [ ] Benchmarks: full and incremental layout of 10 000 nodes, tessellation of 10 000 primitives
 
 ## M3 — Text (0.3.0)
@@ -85,22 +105,26 @@ pragma.component-renderer first. M6 also needs the renderer's UI path (renderer 
       inline images; text measure in the layout protocol
 - [ ] Coverage rasterizer (subpixel positions, gamma-aware) and MSDF generator, both own, with
       oracles; automatic mode by size and transform (DECISIONS #20)
-- [ ] Atlases: skyline packer, pages per kind, dirty rectangles, LRU eviction under a budget,
-      rasterization on the pool, glyphs drawn when ready
+- [ ] Atlases: skyline packer, pages per kind with CPU copies, dirty rectangles, LRU eviction
+      under a budget, rasterization on the pool within a unit budget, glyphs drawn when ready
+- [ ] Untrusted text: length, cluster and shaping limits; the user-content sanitizer; bidi
+      isolation (DECISIONS #42)
 - [ ] Tests: Unicode line-break and bidi conformance suites; shaping of complex-script samples
       against reference glyph sequences; atlas packer oracle (no overlap)
 
 ## M4 — Style and interaction (0.4.0)
 
 - [ ] Typed style properties and the computed style; inheritance; the Rust style API
-- [ ] PSS parser (own, fuzzed, line and column errors), selectors, specificity, variables,
-      `@theme`, `@when` conditions, transitions and `@keyframes` (DECISIONS #18)
+- [ ] PSS parser (own, fuzzed, line and column errors, `@pss 1;`), selectors, specificity,
+      variables, `@theme`, `@when` conditions, transitions and `@keyframes` (DECISIONS #18, #49)
+- [ ] Cascade origins with user (accessibility) overrides on top; registered custom properties
+      (DECISIONS #47)
 - [ ] Cascade with matched-rule sharing and dependency bits; hot reload keeping the previous sheet
 - [ ] Input: `UiInput` events, hit testing (transforms, clips, hit shapes, spatial index),
       capture and bubble, pointer capture, consumed flags, output requests (DECISIONS #24)
 - [ ] Gestures: click, double click, long press, drag, pan with inertia, pinch
 - [ ] Focus: sequential and spatial navigation, links, wrapping, memory, scopes and traps,
-      modality and `:focus-visible`, scroll into view (DECISIONS #25)
+      modality and `:focus-visible`, scroll into view, all per user (DECISIONS #25, #44)
 - [ ] Animation: transitions, keyframes, tweens, springs, paint-only fast path, reduced motion
       (DECISIONS #26)
 - [ ] Tests: the cascade against a naive matcher; navigation scripts over generated grids;
@@ -112,8 +136,14 @@ pragma.component-renderer first. M6 also needs the renderer's UI path (renderer 
       macro (DECISIONS #16)
 - [ ] The immediate facade with call-site and explicit keys, reconciliation, no-op frames when
       unchanged (DECISIONS #17)
-- [ ] The editing model: grapheme-aware cursor and selection, clipboard requests, IME
-      composition, undo and redo, filters, password masking
+- [ ] The editing model on a rope buffer (DECISIONS #54): grapheme-aware cursor and selection,
+      clipboard requests, IME composition, undo and redo, filters, password masking; virtualized
+      lines in the text area
+- [ ] `ScreenStack`: push, pop, replace, modals, `Cancel` to go back, focus restoration,
+      transitions, lifecycle hooks (DECISIONS #45)
+- [ ] `Resource<T>`: async values on the executor with placeholders, cancellation on disposal
+      (DECISIONS #46)
+- [ ] `Virtualizer` as a public primitive (DECISIONS #43)
 - [ ] Game widget set and containers, overlays and text input (architecture §14)
 - [ ] The default theme: dark and light, density variables, colorblind-safe accents
 - [ ] `UiEvents` to the game; typed messages and callbacks
@@ -125,7 +155,8 @@ pragma.component-renderer first. M6 also needs the renderer's UI path (renderer 
 
 - [ ] Renderer additions upstream (architecture §17): UI batch kinds, UI into render-to-texture
 - [ ] `pragma_ui_renderer`: `UiMesh` to the UI path, atlas pages by asset commands, images,
-      viewport nodes, world panels (DECISIONS #12)
+      viewport nodes, world panels, UI materials, recovery after device loss (DECISIONS #12, #48,
+      #52)
 - [ ] World-anchored elements: projection, culling, distance scaling, edge clamping with
       indicators, decluttering (DECISIONS #29)
 - [ ] World panels: roots rendered to textures, input from ray hits, `pointer_from_ray`
@@ -154,6 +185,8 @@ pragma.component-renderer first. M6 also needs the renderer's UI path (renderer 
       (DECISIONS #13)
 - [ ] cargo-fuzz targets: PSS parser, font parsing, shaping input, layout trees, input scripts
 - [ ] Benchmarks with a gate in CI (as pragma.core); replay benchmarks of recorded sessions
+- [ ] Soak test: a long recorded session replayed with flat memory and no growth of caches past
+      their budgets (DECISIONS #40)
 - [ ] `cargo semver-checks` in CI
 - [ ] Budgets of DECISIONS #32 met and gated
 
@@ -179,3 +212,6 @@ renderer (DECISIONS #1, #10). These belong to engines and tools built on top.
 | Renderer UI path not ready when M6 starts | M1–M5 are headless and verified by mesh hashes; the bridge waits for renderer M4; examples can draw meshes with `pragma_rhi` directly meanwhile |
 | Scope creep ("the UI could also load images, do markup, be an editor") | "Out of scope" + DECISIONS #1, #10 |
 | Gamepad navigation feels wrong on irregular layouts | geometry scoring plus explicit links and container memory; navigation scripts in tests |
+| Long sessions grow memory | every cache bounded with eviction (DECISIONS #40); a soak replay in M8 checks flat memory |
+| A big screen or theme switch spikes a frame | unit budgets and progressive mounting (DECISIONS #41) |
+| Extensions added later break users | registries, default trait methods, `#[non_exhaustive]`, versioned formats (DECISIONS #49, #55) |

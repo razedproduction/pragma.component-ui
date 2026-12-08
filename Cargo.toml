@@ -21,6 +21,7 @@ pragma_ui_layout = { path = "crates/pragma_ui_layout", version = "=0.0.1" }
 pragma_ui_paint = { path = "crates/pragma_ui_paint", version = "=0.0.1" }
 pragma_ui_runtime = { path = "crates/pragma_ui_runtime", version = "=0.0.1" }
 pragma_ui_widgets = { path = "crates/pragma_ui_widgets", version = "=0.0.1" }
+pragma_ui_test = { path = "crates/pragma_ui_test", version = "=0.0.1" }
 
 # The scheduler every pragma component runs on (DECISIONS.md #2). The UI core does not depend on
 # pragma_rhi or pragma_renderer: it emits draw data, and the renderer bridge (M6) consumes it

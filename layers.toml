@@ -16,6 +16,7 @@ pragma_ui_layout   = 1   # flex, grid, stack, anchors, absolute; incremental; sc
 pragma_ui_paint    = 1   # draw list -> UiMesh: tessellation with AA, batching, clipping, caching
 pragma_ui_runtime  = 2   # Ui: the frame, views, immediate facade, input, focus, navigation, animation, world anchors
 pragma_ui_widgets  = 3   # the built-in widget library and the default theme
+pragma_ui_test     = 3   # headless test harness: deterministic frames, queries, scripted input (DECISIONS.md #51)
 pragma_ui          = 4   # facade: re-exports, prelude, features
 # pragma_ui_a11y     = 3   # AccessKit tree export (roadmap M7, DECISIONS.md #27)
 # pragma_ui_renderer = 5   # the pragma_renderer bridge (roadmap M6, DECISIONS.md #12)

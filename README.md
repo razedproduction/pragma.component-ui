@@ -56,14 +56,22 @@ place; implementation starts with M1 (the core). See the [roadmap](docs/roadmap.
   a pointer, without per-screen code.
 - **World-space UI.** Nameplates and markers anchored to world positions (with off-screen
   indicators), and full interactive panels rendered into textures in the world.
-- **Fault-tolerant.** Typed errors, no panics. Panics in handlers are caught and their behavior
-  quarantined; bad fonts and images fall back; NaN is clamped; reactive loops are bounded;
+- **Fault-tolerant.** Typed errors, no panics. Panics in handlers are caught, their staged changes
+  discarded and their behavior quarantined; bad fonts and images fall back; NaN is clamped; reactive loops are bounded;
   nothing blocks the frame.
 - **Fast.** Zero heap allocations per steady-state frame; an idle 10 000-node UI in ≤ 20 µs;
   animations of transform and opacity move cached meshes; virtualized lists and tables with a
   million rows cost what their visible rows cost.
 - **Deterministic and replayable.** Time is an input; sessions are recorded and replayed with
-  per-frame mesh hashes, equal on 1 and N workers.
+  per-frame mesh hashes, equal on 1 and N workers and on Windows and Linux.
+- **Bounded.** Every cache has a budget, expensive work is metered per frame, player text is
+  limited and sanitized, handlers are transactions — a long session or a hostile string cannot
+  grow memory or stall a frame.
+- **Testable.** `pragma_ui_test` drives a UI headless by key paths, roles and text with scripted
+  mouse, touch, keyboard and gamepad input; warnings have stable codes.
+- **Scales when needed.** Virtualized data, `f64` scroll coordinates, rope text buffers, local
+  multiplayer focus, a screen stack, async resources, custom UI materials and registries for
+  third-party properties and widgets — see the [scalability map](docs/architecture.md#23-scalability-map).
 - **Renderer- and ECS-neutral.** Output is a `UiMesh` and atlas images; bridges connect
   [pragma_renderer](https://github.com/razedproduction/pragma.component-renderer) and
   [pragma_ecs](https://github.com/razedproduction/pragma.component-ecs).
@@ -79,6 +87,7 @@ place; implementation starts with M1 (the core). See the [roadmap](docs/roadmap.
 | 1 | `pragma_ui_paint` | Draw lists → batched, cached `UiMesh` | always |
 | 2 | `pragma_ui_runtime` | `Ui`: the frame, views, immediate facade, input, focus, animation | always |
 | 3 | `pragma_ui_widgets` | Game and tool widgets, the default theme | `widgets` |
+| 3 | `pragma_ui_test` | Test harness: deterministic frames, queries, scripted input, snapshots | — |
 | 3 | `pragma_ui_a11y` | AccessKit tree export (M7) | — |
 | 4 | `pragma_ui` | Facade: re-exports and features | — |
 | 5 | `pragma_ui_renderer` | The `pragma_renderer` bridge (M6) | — |

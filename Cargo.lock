@@ -317,6 +317,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pragma_ui_test"
+version = "0.0.1"
+dependencies = [
+ "pragma_ui_runtime",
+]
+
+[[package]]
 name = "pragma_ui_text"
 version = "0.0.1"
 dependencies = [

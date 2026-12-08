@@ -28,6 +28,7 @@ pragma_ui_ecs             optional bridge: ECS data ⇄ signals and UI events   
 pragma_ui_renderer        bridge: UiMesh → pragma_renderer's UI path, world panels    (M6)
 pragma_ui                 facade: feature `widgets`                                    <- this repository
   ├─ pragma_ui_widgets    game and tool widgets, the default theme
+  ├─ pragma_ui_test       test harness: UiTester, queries, scripted input, snapshots
   ├─ pragma_ui_runtime    Ui: the frame, views, immediate facade, input, focus, animation
   ├─ pragma_ui_style      style model, PSS sheets, cascade, themes, transitions
   ├─ pragma_ui_text       fonts, shaping, bidi, line breaking, glyph atlases, editing
@@ -64,6 +65,7 @@ data, or provide a visual UI editor.
 | 1 | `pragma_ui_paint` | tessellation of `DrawList`s with anti-aliasing; batching; clipping; per-node and per-layer mesh caches |
 | 2 | `pragma_ui_runtime` | `Ui`, the frame pipeline, behaviors, declarative views, the immediate facade, input dispatch, hit testing, gestures, focus and navigation, animation, world anchors, settings, the inspector |
 | 3 | `pragma_ui_widgets` | game widgets, tool widgets, the default theme |
+| 3 | `pragma_ui_test` | the test harness: `UiTester`, queries, scripted input per user, snapshots (from M1) |
 | 3 | `pragma_ui_a11y` | AccessKit tree export (M7) |
 | 4 | `pragma_ui` | facade: re-exports, prelude, features |
 | 5 | `pragma_ui_renderer` | the `pragma_renderer` bridge (M6) |
@@ -113,11 +115,15 @@ if !output.consumed.pointer { game.handle_pointer(&events); }
 - **Single owner.** `Ui` owns its tree and is driven by one thread (`&mut self`), like the
   renderer and the RHI device. It is `Send`, so an engine may run `frame` as a pool task, in
   parallel with simulation or rendering of the previous frame.
-- **Commands from any thread** (DECISIONS #11). `UiCommands` is plain `Send` data: spawn and
-  despawn nodes, set properties and classes, write signals, add fonts and images. Ids are reserved
-  when the command is recorded (like `pragma_ecs` deferred ids and the renderer's scene commands),
-  so the game holds them at once. A loader thread can build a whole screen in a command buffer
-  and hand it over.
+- **Commands from any thread** (DECISIONS #11, #38). `UiCommands` is plain `Send` data: spawn
+  and despawn nodes, set properties and classes, write signals, add fonts and images. Ids are
+  **not** reserved at record time — that would make them depend on thread timing. A buffer names
+  its new nodes by local ids or key paths; `Ui::apply(buffer)` allocates real ids in buffer order
+  and returns a receipt. Buffers apply in the order the owner hands them over. A loader thread can
+  build a whole screen in a buffer and hand it over.
+- **Handlers are transactions** (DECISIONS #39). A handler, behavior or effect stages its changes
+  in a `Cx`; they commit when it returns successfully and are discarded if it panics or fails, so
+  the tree is never half-changed. Everything a `Ui` holds is `Send + 'static`.
 - **Input is hit-tested against the displayed frame** (DECISIONS #14). The user clicked what they
   saw — the previous frame's layout, which is what the renderer is presenting. Handlers run
   before the reactive flush, so their effects appear in the same frame; no second layout pass,
@@ -142,8 +148,12 @@ replayed, compared between builds and used as tests:
   are iterated have deterministic hashers.
 - **Parallelism never changes results**: work is split into fixed chunks by node order and merged
   in order; floating-point reductions are not reordered by worker count.
-- **Recorded events**: style sheet and font reloads, quarantines, clipboard contents received —
-  everything that enters from outside goes through inputs or commands.
+- **Recorded events**: style sheet and font reloads, quarantines, clipboard contents received,
+  async resource completions (§5), unit budgets (§18a) — everything that enters from outside goes
+  through inputs or commands.
+- **Across platforms** (DECISIONS #53): transcendental functions come from the pure-Rust `libm`
+  crate, no FMA contraction is relied on, so the same version gives the same mesh hashes on
+  Windows and Linux.
 
 ## 4. The node tree (M1, DECISIONS #15)
 
@@ -152,8 +162,12 @@ The retained tree is the authority: everything on screen is a node.
 - **Nodes are data.** A node has a kind — `Element` (a box), `Text`, `Image`, `Viewport` (an
   external texture, e.g. a 3D view or a minimap), `Custom` (paints itself) — a style (classes, a
   name, inline properties), computed style and layout results, a paint cache, and a list of
-  behaviors. Nodes live in SoA tables keyed by generational `NodeId`s on `pragma_core`'s
-  `HandlePool`; a stale id returns `UiError` (or `None`), never a wrong node.
+  behaviors. Nodes live in SoA tables keyed by generational `NodeId`s from the UI's own
+  allocator (DECISIONS #37: iteration, `to_bits` for recordings and accessibility, no
+  `pragma_core` type in the API); a stale id returns `UiError` (or `None`), never a wrong node.
+- **Keys and key paths.** A node may have a `NodeKey` (a `u64` or a static string, unique among
+  siblings); `main_menu/buttons/play` is a key path. Commands, tests, the inspector and warnings
+  address nodes by key path, which survives rebuilds that change ids.
 - **Behaviors are the extension point.** A behavior is a trait object attached to a node that
   receives its events and keeps its state (`Pressable`, `Draggable`, `Scrollable`, `Focusable`,
   `TextEditing`, a game's own). A widget is a function that builds nodes and attaches behaviors;
@@ -167,6 +181,9 @@ The retained tree is the authority: everything on screen is a node.
   reference cycles or leaks.
 - **Limits**: a maximum depth and node count from settings; traversals are iterative with
   explicit stacks, so a deep tree is an error, not a stack overflow.
+- **Re-entrancy** (DECISIONS #39): a behavior is moved out of its slot while it runs; despawning
+  a node from its own handler is deferred to the commit; `Ui::frame` takes `&mut self` and cannot
+  be re-entered.
 
 ## 5. Reactive state and declarative views (M1 signals, M5 views; DECISIONS #9, #16)
 
@@ -202,6 +219,9 @@ fn inventory(cx: &mut Cx, items: Signal<Vec<Item>>, selected: Signal<Option<Item
   reconciled by key: moved, inserted, removed — never rebuilt wholesale), `dynamic` (a subtree
   rebuilt when a signal changes), components (functions). The `view!` macro is sugar over a
   builder API that works without it.
+- **Async resources** (DECISIONS #46): `Resource<T>` loads on the `Executor` (thumbnails,
+  leaderboards, save lists), is read in views as Pending / Ready / Failed with placeholders, is
+  cancelled when its owner node is disposed, and completes at a frame boundary (recorded).
 - **Game state stays the game's.** The UI does not mirror the world: the game writes the signals
   the UI shows (directly on the UI thread, or by `UiCommands` from systems on other threads), and
   UI events reach the game as typed messages (`UiEvents`, drained once per frame) or callbacks.
@@ -281,6 +301,13 @@ button:focus-visible { outline: 2px solid var(--accent); }
   affected nodes restyle next frame; on an error the previous sheet stays and the error, with
   line and column, goes to the report. The parser is the component's own, fuzzed, and never
   panics.
+- **Origins** (DECISIONS #47), in increasing priority: framework defaults, theme, game,
+  platform, **user** — accessibility overrides (text scale, contrast, reduced motion) win over
+  game styles without `!important`.
+- **Registered properties** (DECISIONS #47): crates register custom properties with a type, an
+  initial value, inheritance and an interpolation; they validate and animate like built-ins.
+- **Versioned** (DECISIONS #49): a sheet starts with `@pss 1;`; themes declare the properties
+  they require and are checked on load.
 - **Typed Rust styles**: the same properties as typed setters (`style.padding(px(12.0))`), for
   inline styles and for code-generated themes; PSS is not required.
 
@@ -307,6 +334,9 @@ One engine with several **layout modes** chosen per container:
   chunks by tree order; the results do not depend on the number of workers.
 - **Scroll containers** lay out their content unbounded on the scroll axis and expose content
   size; virtualized containers (§14) lay out only the visible range.
+- **Large coordinates** (DECISIONS #43): scroll offsets and content extents are `f64`; content is
+  positioned and tessellated relative to the visible window in `f32`, so huge scroll areas do not
+  lose precision (a 3·10⁷ px table would have a 2 px step in `f32`).
 - **Right-to-left**: `direction: rtl` (inherited, set by the locale) mirrors flex direction,
   grid columns, anchors and text alignment; icons opt into mirroring.
 - **Scaling and pixels** (DECISIONS #22): layout runs in logical pixels; each root has a scale =
@@ -355,12 +385,16 @@ path from font bytes to positioned glyph quads, in pure Rust.
   rectangles, which the bridge uploads; least-recently-used glyphs are evicted when a page is
   full and a new page would exceed the budget. Rasterization of new glyphs runs on the pool; a
   glyph not ready yet is drawn the next frame (never waited for; DECISIONS #30).
-- **The editing model**: a text buffer with grapheme-aware cursor movement (by character, word,
+- **Untrusted text** (DECISIONS #42): limits on string length, combining marks per cluster,
+  shaping work per paragraph and line count (excess truncated with a warning); an opt-in sanitizer
+  for player content that neutralizes bidi overrides, control and invisible characters; user
+  strings are bidi-isolated from their surroundings.
+- **The editing model**: a **rope** buffer (DECISIONS #54) with grapheme-aware cursor movement (by character, word,
   line, bidi-aware visual order), selection, clipboard requests through `UiOutput`, **IME
   composition** (preedit text, candidate window position reported to the engine), undo and redo
   with coalescing, input filters (numeric, max length), password masking. Single-line and
-  multi-line editors share it; a code-editor-grade widget (syntax highlighting, millions of
-  lines) is a growth path (§20).
+  multi-line editors share it; multi-line editors virtualize lines and shape only the visible
+  ones, so megabyte logs and consoles stay responsive. Syntax highlighting is a growth path (§20).
 
 ## 10. Paint and draw data (M2, DECISIONS #12, #23)
 
@@ -376,8 +410,12 @@ path from font bytes to positioned glyph quads, in pure Rust.
 - **The `UiMesh` format**: one vertex buffer (`position: [f32; 2]`, `uv: [f32; 2]`,
   `color: [u8; 4]` premultiplied sRGB, `kind: u8`), one `u32` index buffer, and **batches** —
   index range, texture (atlas page, image, external texture), clip rectangle in physical pixels,
-  kind (solid/image, coverage text, MSDF text, color glyph). Batches are merged while texture,
-  clip and kind agree, in painter's order.
+  kind (solid/image, coverage text, MSDF text, color glyph, `Material(id)`). Batches are merged
+  while texture, clip and kind agree, in painter's order. The format carries a version; kinds and
+  attributes are `#[non_exhaustive]` (DECISIONS #49).
+- **Custom UI materials** (DECISIONS #48): a node may paint with a registered `UiMaterialId` and a
+  small typed parameter block (rarity shine, dissolve, animated bars); the bridge maps it to a
+  renderer material, a renderer without one draws the plain image and reports it.
 - **Clipping**: rectangular clip by scissor rectangles in batches; rounded clip and clip under
   rotation by geometric clipping for solid primitives, and by the parent's bounding rectangle
   otherwise (a rounded-mask clip is a renderer addition, §17).
@@ -404,6 +442,9 @@ path from font bytes to positioned glyph quads, in pure Rust.
 - **Gestures** from raw events: press/click with a slop, double click, long press, drag with a
   threshold, pan with inertia (scroll views), pinch and two-finger scroll on touch; all timing
   from `UiInput::time`.
+- **Several users** (DECISIONS #44): every event carries a `UserId`; hover, capture, focus,
+  modality and navigation memory are per user, and a root or subtree may be owned by a user
+  (split-screen halves, character-select columns). One user by default.
 - **Consumed input**: `UiOutput::consumed` says whether the pointer was over UI that takes input,
   whether a text field has keyboard focus, and which navigation actions the UI used, so the game
   does not shoot when the player clicks a button.
@@ -430,6 +471,14 @@ Games are played with gamepads; the UI must be fully usable without a pointer.
   rings and button prompts appear for gamepad and keyboard and disappear for the mouse.
 - **Scroll into view**: focusing a node scrolls its scroll containers (smoothly, unless reduced
   motion) to reveal it.
+
+### 12.1 Screen stack (M5, DECISIONS #45)
+
+Each root may host a `ScreenStack`: push, pop, replace and modal layers; `Cancel` pops by
+default; focus is saved when a screen is covered and restored when it is revealed; enter and exit
+transitions; hooks `on_enter`, `on_exit`, `on_cover`, `on_reveal`; screens built lazily and
+optionally kept alive while covered. Menu flows (main → options → controls → back) need no
+per-game focus or back handling.
 
 ## 13. Animation (M4, DECISIONS #26)
 
@@ -460,10 +509,11 @@ and navigable, usable from views and from the immediate facade.
 | Game | key-binding prompt glyphs (from a glyph table per input device), radial menu, carousel / selector (‹ value ›), inventory grid with drag and drop, hold-to-confirm button, dialogue box with typewriter text | M5 |
 | Tools | virtualized list, table (sortable columns, resizable, millions of rows), tree view (lazy children), menu bar and menus, context menu, combo box with search, color picker, property grid (fields from an `Inspect` trait), drag and drop between widgets, **docking** (tabs, splits, floating windows inside the root) | M7 |
 
-- **Virtualization** (DECISIONS #33): lists, tables and trees materialize only the rows in the
-  viewport plus a margin, recycle row nodes by key, and lay out with fixed or measured row heights
-  (measured heights cached and estimated for unmeasured rows), so a million-row table costs what
-  its visible rows cost.
+- **Virtualization** (DECISIONS #33, #43): `Virtualizer` is a public runtime primitive —
+  visible index range, fixed or measured item extents (cached, estimated for unmeasured items),
+  recycling by key, scroll anchoring when content above changes. The list, table, tree and item
+  grid are built on it, and so can a game's chat log or asset browser; a million rows cost what the
+  visible rows cost.
 - **The default theme** is a PSS sheet with dark and light themes, sized for both a TV at 3 m and
   a desktop at 60 cm (density variables), colorblind-safe accent colors, and focus rings that meet
   WCAG contrast.
@@ -515,6 +565,10 @@ The `pragma_ui_renderer` bridge (layer 5) connects a `Ui` to `pragma_renderer`:
 The bridge is a function per frame (`draw_ui(&mut renderer, &output)`) plus setup; it holds
 no frame logic. A different renderer implements the same mapping.
 
+**GPU state loss** (DECISIONS #52): the UI keeps CPU copies of its atlas pages and last mesh; after
+the renderer recovers from a device loss (renderer DECISIONS #14), or when the UI is attached to a
+new renderer, the bridge calls `Ui::invalidate_output()` and the next frame re-uploads everything.
+
 ### Renderer additions (planned upstream work)
 
 Extended in pragma.component-renderer first, by its own process, before the milestone that needs
@@ -525,6 +579,7 @@ them:
 | UI batch kinds: coverage text (`R8` atlas), MSDF text, color glyphs, premultiplied alpha | M6 | the renderer's UI path has textured triangles and MSDF text; the batch kind selects the fragment path |
 | Per-batch transform and opacity | M6 (cached layers moved on the GPU instead of on the CPU) | until then the UI transforms vertices itself |
 | UI drawn into render-to-texture targets (world panels) | M6 | the overlay path drawn into a non-surface target |
+| Custom UI materials: a material per UI batch with a parameter block (DECISIONS #48) | M6 | without it `Material` batches draw as plain images |
 | Rounded-rectangle clip masks | after 1.0 | stencil (renderer §13 lists stencil reference) or an SDF test per batch |
 | Backdrop blur (frosted glass panels) | after 1.0 | a pass reading `Output` under the panel's rectangle |
 
@@ -538,16 +593,34 @@ or a **degradation** recorded in the `UiReport`. From the game's point of view:
 | a style sheet does not parse (or a property value is invalid) | the previous sheet stays (an invalid declaration is skipped as in CSS); an error with line and column in the report |
 | a font is malformed or missing glyphs | the font is rejected with an error; text falls back along the chain; uncovered characters render as placeholder boxes |
 | an image is missing or not ready | a placeholder (theme-defined) is drawn; layout uses the declared size |
-| an event handler, effect, behavior or custom paint panics | the panic is caught; the owning behavior or effect is **quarantined** (disabled, the node marked in the inspector), the frame continues; `Ui::retry` re-enables it. Under `panic = "abort"` nothing can be caught, so handlers should return `Result`, which is reported the same way |
+| an event handler, effect, behavior or custom paint panics | the panic is caught and its **staged changes are discarded** (DECISIONS #39); the owning behavior or effect is **quarantined** (disabled, the node marked in the inspector), the frame continues; `Ui::retry` re-enables it. Under `panic = "abort"` nothing can be caught, so handlers should return `Result`, which is reported the same way |
 | NaN or infinite values from game data (sizes, positions, animation targets) | clamped to zero or the last good value; a warning |
 | a reactive cycle or an effect that keeps writing | the settle limit stops it for the frame; a warning naming the signal |
 | too deep, too many nodes, a too-long string | the operation is refused with an error; existing UI stays |
 | an atlas page is full and the budget is reached | least-recently-used glyphs are evicted; if one frame needs more, the excess glyphs are drawn next frame and counted |
 | out of memory | `try_reserve` → `UiError::OutOfMemory`; the operation is not applied, the UI stays usable |
+| a cache reaches its budget | least-recently-used entries are evicted (DECISIONS #40); hit rates in the report |
+| hostile player text (zalgo, bidi spoofing, huge strings) | limits truncate it, the sanitizer neutralizes it (DECISIONS #42); a warning |
+| a sheet, theme or recording of an unknown version | refused with an error naming the version (DECISIONS #49) |
+| the renderer lost its device | `invalidate_output`, everything re-uploaded next frame (DECISIONS #52) |
 
 No call blocks: font parsing, atlas rasterization and style reloads complete asynchronously and
 are installed at the start of a later frame. Diagnostics are counters and a bounded ring of
-warnings in the report, not log spam; `tracing` spans per stage.
+warnings in the report, not log spam; `tracing` spans per stage. Every warning is a `UiWarning`
+with a **stable code** (`UI0123`), the node's key path and a source location (DECISIONS #50), so
+tests can assert "no warnings" and telemetry can aggregate them.
+
+## 18a. Budgets: memory and work (DECISIONS #40, #41)
+
+- **Memory**: every cache is bounded — shaping, line breaks and measures, matched rules,
+  tessellation, glyph atlases, images — by bytes per kind in `UiSettings::budgets`, evicted
+  least-recently-used by frame; nodes, signals and command buffers have hard limits and grow
+  through `try_reserve`. The report shows usage, hits, misses and evictions per kind.
+- **Work**: expensive work is metered in units — glyphs rasterized, paragraphs shaped, nodes
+  mounted per frame. What exceeds the budget continues next frame: a glyph appears a frame later,
+  a 50 000-node screen mounts progressively (`mount_progressive`) behind a placeholder, a theme
+  switch restyles over a few frames. Units, not time, so the result is identical on every machine
+  and in replays.
 
 ## 19. Settings, profiling, replay and debugging (DECISIONS #31, #32, #35)
 
@@ -560,6 +633,11 @@ warnings in the report, not log spam; `tracing` spans per stage.
 - **Recording and replay** (M2): a `UiRecorder` stores commands and inputs; a replay must produce
   the same per-frame **mesh hash** on 1 and N workers. Replays are regression tests and CPU
   benchmarks whose work is identical between builds.
+- **The test harness** (M1, grows each milestone; DECISIONS #51): the public crate
+  `pragma_ui_test` — `UiTester` steps frames deterministically, finds nodes by key path, role,
+  text or selector, drives mouse, touch, keyboard, gamepad actions and IME per user, asserts
+  focus, styles, boxes, warnings and output requests, and dumps the laid-out tree as text for
+  snapshot tests. The component's own tests use it, so games get the same tool.
 - **The inspector** (M7): an overlay built with the immediate facade — the tree with selectors and
   computed styles, layout boxes (margin, padding, content), dirty-flash per stage, focus and
   navigation graph, event log, signal graph, per-node costs. Toggled by the game.
@@ -570,7 +648,7 @@ warnings in the report, not log spam; `tracing` spans per stage.
 |---|---|
 | Markup files (UXML/XAML-like) with hot reload, after 1.0 (DECISIONS #10) | views as data (builder API), PSS, keyed reconciliation |
 | A visual UI editor | markup, the inspector, the immediate facade for the editor's own panels |
-| Code editor widget (syntax highlighting, very large files) | the editing model, virtualized text lines, rich spans |
+| Code editor widget (syntax highlighting) | the rope buffer and virtualized lines (§9), rich spans |
 | SVG and vector icons | `DrawList` paths and tessellation (§10); a pure-Rust SVG parser by a later decision |
 | Rich media (video in UI) | `Viewport` nodes with external textures |
 | GPU tessellation, SDF shapes in shaders | the `UiMesh` batch kinds; renderer UI path additions |
@@ -582,7 +660,8 @@ warnings in the report, not log spam; `tracing` spans per stage.
   counting-allocator test, as in `pragma_core`'s `tests/alloc.rs`.
 - **Work on change**: an idle frame does no style, layout, shaping or tessellation; one property
   change costs its node (and, for layout properties, its boundary).
-- **Parallel where it pays**: style of many dirty nodes, layout of independent boundaries,
+- **Parallel where it pays**: roots are independent (separate trees of work sharing only
+  read-mostly caches), style of many dirty nodes, layout of independent boundaries,
   shaping of new text, rasterization of new glyphs and tessellation of dirty nodes, in fixed
   chunks on the engine's pool.
 - **Data-oriented**: SoA node tables, matched-rule sharing, `u32` indices, per-node caches; no
@@ -606,9 +685,29 @@ warnings in the report, not log spam; `tracing` spans per stage.
   against the Unicode conformance tests; the atlas packer (no overlap); the reactive runtime
   against a naive recompute-everything model; reconciliation of keyed lists (the result equals a
   rebuild).
-- **Input scripts**: tests drive `UiInput` sequences (click, drag, gamepad navigation, IME) and
+- **Input scripts** through `pragma_ui_test`: tests drive `UiInput` sequences (click, drag, gamepad navigation, IME) and
   assert focus, events and output requests.
 - **Example `ui_sim`**: a vertical slice (a HUD with bound values, a menu navigated by gamepad
   actions, a text field, a virtualized list) on synthetic input with a per-frame mesh hash.
 - **Examples with a window** (DECISIONS #36): a separate `examples/` workspace with `winit` and the
   renderer bridge, for real input, IME, DPI changes and resize.
+
+## 23. Scalability map
+
+The base is sized for a HUD and a few menus, and is designed so that each axis below grows by
+adding to it, not by changing it (DECISIONS #55: registries, default methods,
+`#[non_exhaustive]`, versioned formats).
+
+| Axis | What grows | Mechanism already in the base |
+|---|---|---|
+| Number of nodes | 300 → 10⁴ → 10⁵ (editors, large inventories) | dirty-only stages, layout boundaries, matched-rule sharing, per-node caches, parallel chunks, progressive mounting (§18a) |
+| Size of data shown | 10³ → 10⁶ rows, megabyte texts | `Virtualizer` (§14), `f64` scroll coordinates (§8), rope buffers and virtualized lines (§9) |
+| Session length | minutes → days | bounded caches with eviction, stable memory (§18a); no unbounded logs (warnings in a ring) |
+| Hostile content | player names, chat, mods | text limits and sanitizer (§9), versioned and fuzzed parsers (§7), quarantine and transactions (§18) |
+| Cores | 1 → 16+ workers | roots, boundaries, shaping, rasterization and tessellation in fixed chunks; identical results on any count (§3.1) |
+| Players | 1 → local multiplayer | `UserId` on every event; per-user focus, hover, modality (§11) |
+| Screens and flows | a menu → a game's whole front end | `ScreenStack` with focus restoration (§12.1), lazy screens, keys and key paths (§4) |
+| Visual ambition | boxes and text → shader effects | `Material` batches (§10), renderer additions (§17), GPU tessellation as a growth path (§20) |
+| Third-party code | built-in widgets → a widget ecosystem | behaviors, registered properties and materials, `CustomLayout` / `CustomPaint`, public-API-only widgets, the test harness |
+| Platforms and renderers | one renderer → any | renderer-neutral `UiMesh` (§10), platform-free input and output as data (§11) |
+| Teams and content | programmers → artists, modders, QA | PSS with origins and hot reload (§7), stable warning codes, recordings and replays, `pragma_ui_test` (§19) |
