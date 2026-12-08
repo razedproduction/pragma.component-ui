@@ -1,0 +1,25 @@
+[package]
+name = "pragma_ui"
+description = "A fast, fault-tolerant UI framework for games and tools on pragma.core: retained tree, reactive state, style sheets, flex and grid layout, Unicode text, gamepad navigation, in pure Rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+# Unpublished until the API review (DECISIONS.md #4).
+publish = false
+
+[features]
+default = ["widgets"]
+# The built-in widget library and the default theme.
+widgets = ["dep:pragma_ui_widgets"]
+
+[dependencies]
+pragma_ui_runtime = { workspace = true }
+pragma_ui_widgets = { workspace = true, optional = true }
+
+[lints]
+workspace = true

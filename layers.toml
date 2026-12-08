@@ -1,0 +1,33 @@
+# Workspace layers. A crate may depend only on crates of a strictly lower layer.
+# Exceptions go into [allow], each with an entry in DECISIONS.md.
+# Checked by: python tools/audit_workspace.py .
+#
+# pragma.core (`pragma_core` from crates.io) sits below every layer here (DECISIONS.md #2).
+# pragma_renderer and pragma_ecs are reached only by the bridges of layer 5.
+
+# Crates where unsafe is allowed. Empty (DECISIONS.md #6).
+unsafe_allowed = []
+
+[crates]
+pragma_ui_core     = 0   # geometry, color, ids, the node tree, reactive runtime, commands, input and draw data, errors
+pragma_ui_style    = 1   # style model, style sheets (PSS), selectors, cascade, variables, themes, transitions
+pragma_ui_text     = 1   # fonts, fallback, shaping, bidi, line breaking, paragraphs, glyph atlases, editing model
+pragma_ui_layout   = 1   # flex, grid, stack, anchors, absolute; incremental; scroll content; measure protocol
+pragma_ui_paint    = 1   # draw list -> UiMesh: tessellation with AA, batching, clipping, caching
+pragma_ui_runtime  = 2   # Ui: the frame, views, immediate facade, input, focus, navigation, animation, world anchors
+pragma_ui_widgets  = 3   # the built-in widget library and the default theme
+pragma_ui_test     = 3   # headless test harness: deterministic frames, queries, scripted input (DECISIONS.md #51)
+pragma_ui          = 4   # facade: re-exports, prelude, features
+# pragma_ui_a11y     = 3   # AccessKit tree export (roadmap M7, DECISIONS.md #27)
+# pragma_ui_renderer = 5   # the pragma_renderer bridge (roadmap M6, DECISIONS.md #12)
+# pragma_ui_ecs      = 5   # the optional pragma_ecs bridge (roadmap M8, DECISIONS.md #13)
+
+[allow]
+
+# The `unsafe` budget: the exact number of occurrences of the keyword in a file's code and the
+# decisions that allowed them. Growth only with a new entry in DECISIONS.md.
+[unsafe_budget]
+
+# Deliberately accepted exceptions to the "no C/C++" rule.
+[purity.accepted]
+generator = "via pragma_core -> pragma_sync -> loom, only under cfg(loom) (pragma.core DECISIONS #7, #12); never reaches users' binaries (DECISIONS.md #5)"

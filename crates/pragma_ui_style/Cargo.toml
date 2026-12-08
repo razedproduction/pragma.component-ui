@@ -1,0 +1,19 @@
+[package]
+name = "pragma_ui_style"
+description = "Styling for the pragma UI: the style model, PSS style sheets, selectors, cascade, variables, themes, transitions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+# Unpublished until the API review (DECISIONS.md #4).
+publish = false
+
+[dependencies]
+pragma_ui_core = { workspace = true }
+
+[lints]
+workspace = true
