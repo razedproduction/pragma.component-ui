@@ -1,0 +1,23 @@
+[package]
+name = "pragma_ui_runtime"
+description = "The pragma UI runtime: the frame, declarative views, the immediate facade, input, focus, navigation, animation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+# Unpublished until the API review (DECISIONS.md #4).
+publish = false
+
+[dependencies]
+pragma_ui_core = { workspace = true }
+pragma_ui_style = { workspace = true }
+pragma_ui_text = { workspace = true }
+pragma_ui_layout = { workspace = true }
+pragma_ui_paint = { workspace = true }
+
+[lints]
+workspace = true

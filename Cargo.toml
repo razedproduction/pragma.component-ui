@@ -1,0 +1,57 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+authors = ["razed <razed.production@yandex.ru>"]
+repository = "https://github.com/razedproduction/pragma.component-ui"
+keywords = ["gamedev", "ui", "gui", "widgets", "pragma"]
+categories = ["game-development", "gui"]
+
+[workspace.dependencies]
+# Internal crates: exact versions (lockstep), as in pragma.core (DECISIONS.md #4).
+pragma_ui_core = { path = "crates/pragma_ui_core", version = "=0.0.1" }
+pragma_ui_style = { path = "crates/pragma_ui_style", version = "=0.0.1" }
+pragma_ui_text = { path = "crates/pragma_ui_text", version = "=0.0.1" }
+pragma_ui_layout = { path = "crates/pragma_ui_layout", version = "=0.0.1" }
+pragma_ui_paint = { path = "crates/pragma_ui_paint", version = "=0.0.1" }
+pragma_ui_runtime = { path = "crates/pragma_ui_runtime", version = "=0.0.1" }
+pragma_ui_widgets = { path = "crates/pragma_ui_widgets", version = "=0.0.1" }
+
+# The scheduler every pragma component runs on (DECISIONS.md #2). The UI core does not depend on
+# pragma_rhi or pragma_renderer: it emits draw data, and the renderer bridge (M6) consumes it
+# (DECISIONS.md #12).
+pragma_core = "1.1.0"
+
+# External - pure Rust only (deny.toml). Text shaping, font parsing and Unicode crates join the
+# tree with the milestone that uses them (DECISIONS.md #19).
+thiserror = "2.0.21"
+
+[workspace.lints.rust]
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "warn"
+dbg_macro = "deny"
+undocumented_unsafe_blocks = "deny"
+arithmetic_side_effects = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.bench]
+debug = true

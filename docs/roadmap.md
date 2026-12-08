@@ -1,0 +1,181 @@
+# pragma.component-ui roadmap
+
+The principle, as in pragma.core, pragma.component-ecs, pragma.component-rhi and the renderer:
+**a vertical slice before breadth**. From M1 on, a headless example (`ui_sim`) runs whole frames
+on synthetic input with a per-frame mesh hash, and every later milestone is verified on it; from
+M6 it is also drawn through the renderer bridge on software adapters (WARP, lavapipe) against
+golden hashes.
+
+Legend: ✅ done · 🚧 in progress · 📋 planned
+
+| Milestone | Version | Essence | Status |
+|---|---|---|---|
+| M0 | 0.0.1 | Repository foundation and design | ✅ |
+| M1 | 0.1.0 | Core: node tree, ids, reactive runtime, commands, the frame skeleton, determinism, reports | 📋 |
+| M2 | 0.2.0 | Layout and paint: flex, stack, anchors, absolute, grid; scaling and snapping; `UiMesh`, caches, layers; replay | 📋 |
+| M3 | 0.3.0 | Text: fonts, fallback, shaping, bidi, line breaking, paragraphs, coverage and MSDF atlases | 📋 |
+| M4 | 0.4.0 | Style and interaction: PSS, cascade, themes, hot reload; input, hit testing, gestures, focus, spatial navigation; animation | 📋 |
+| M5 | 0.5.0 | Views and game widgets: declarative views, the immediate facade, the editing model and IME, the game widget set, the default theme | 📋 |
+| M6 | 0.6.0 | `pragma_ui_renderer` and world-space UI; examples with a window; golden images | 📋 |
+| M7 | 0.7.0 | Tools, accessibility, localization: virtualized table and tree, menus, docking, property grid; `pragma_ui_a11y`; localizer and pseudo-localization; color glyphs; the inspector | 📋 |
+| M8 | 0.8.0 | `pragma_ui_ecs` and hardening: fuzzing, benchmark gate, replay benchmarks, semver checks | 📋 |
+| M9 | 1.0.0 | Stable API, publication | 📋 |
+
+Renderer additions the milestones need are listed in `docs/architecture.md` §17; each is done in
+pragma.component-renderer first. M6 also needs the renderer's UI path (renderer M4).
+
+---
+
+## M0 — Foundation and design ✅
+
+- [x] Workspace, edition 2024, pinned toolchain 1.99.0, MSRV 1.88, strict lints (no panics)
+- [x] Crates and layers: `pragma_ui_core` (0); `_style`, `_text`, `_layout`, `_paint` (1);
+      `_runtime` (2); `_widgets` (3); the `pragma_ui` facade with the feature `widgets` (4)
+- [x] `deny.toml`, `layers.toml`, `tools/audit_workspace.py` (from pragma.component-renderer)
+- [x] CI: Windows + Linux, fmt, clippy, test, doc, each feature, MSRV, deny, audit
+- [x] `UiError`, depending on `pragma_core` 1.x
+- [x] Docs: README, architecture (the design), roadmap, DECISIONS, CONTRIBUTING, CHANGELOG
+- [x] **Decisions:** games and tools (#8), the hybrid paradigm (#9), Rust with style data (#10),
+      neutral output with a renderer bridge (#12), and the design decisions #11, #13–#36
+
+## M1 — Core (0.1.0)
+
+- [ ] Geometry, color (sRGB and linear), lengths and units, edges and corners
+- [ ] Node tree: SoA tables, `NodeId` on `HandlePool`, node kinds, parent and sibling links,
+      dirty bits per stage, iterative traversal, limits on depth and count
+- [ ] Behaviors: the trait, attachment, ownership and disposal with the node
+- [ ] Reactive runtime: signals, memos, effects in an arena; batched, topological, ordered flush;
+      settle limit; disposal with the owner node
+- [ ] `UiCommands` with reserved ids; `UiInput`, `UiOutput` and `UiReport` types
+- [ ] `Ui::frame`: the eight stages as a skeleton (stages 4–7 trivially pass-through), dirty-only
+      visits, an idle frame that does nothing
+- [ ] Determinism contract (DECISIONS #31): time from `UiInput`, ordered flushes, fixed chunking
+- [ ] `UiSettings` structure; profiling scopes, counters, `tracing` spans (DECISIONS #35)
+- [ ] Panic containment around behaviors and effects, quarantine and `retry` (DECISIONS #30)
+- [ ] Tests: the reactive runtime against a naive recompute-all oracle (proptest); disposal leaves
+      nothing behind; an allocation-free idle frame
+- [ ] Example `ui_sim`: a tree driven by signals and commands, a per-frame report hash equal on 1
+      and N workers
+
+## M2 — Layout and paint (0.2.0)
+
+- [ ] Layout modes: `flex`, `stack`, `anchors`, `absolute` with collision handling; `grid`
+- [ ] The measure protocol and per-width caches; layout boundaries; incremental relayout; parallel
+      boundaries in fixed chunks
+- [ ] Scale modes (`Constant`, `Reference`), physical pixel snapping, safe areas, RTL mirroring
+      (DECISIONS #22)
+- [ ] Scroll containers: content size, offsets, clipping
+- [ ] `DrawList` primitives; tessellation with feathered AA: rounded rectangles, borders, shadows,
+      gradients, images, 9-slice; error-bounded corners (DECISIONS #23)
+- [ ] `UiMesh`: vertices, indices, batches with texture, clip and kind; batch merging; per-node
+      caches; layers moved without retessellation; damage list
+- [ ] Images: `add_image` with decoded RGBA, small images packed into atlases, external textures
+- [ ] `UiRecorder` and replay; per-frame mesh hashes (DECISIONS #31)
+- [ ] Tests: layout against Taffy on the shared subset (proptest); snapping never gaps or overlaps
+      adjacent boxes; tessellation invariants (no degenerate batches, clip respected)
+- [ ] Benchmarks: full and incremental layout of 10 000 nodes, tessellation of 10 000 primitives
+
+## M3 — Text (0.3.0)
+
+- [ ] Fonts from bytes (`ttf-parser`), families, faces, collections; fallback chains per script;
+      parsing on the executor; fuzzed against hostile files
+- [ ] Itemization: bidi, scripts, fallback by coverage per grapheme cluster
+- [ ] Shaping with `rustybuzz`; OpenType features from styles; shape cache
+- [ ] Line breaking, alignment, line height, truncation with ellipsis, max lines; rich spans with
+      inline images; text measure in the layout protocol
+- [ ] Coverage rasterizer (subpixel positions, gamma-aware) and MSDF generator, both own, with
+      oracles; automatic mode by size and transform (DECISIONS #20)
+- [ ] Atlases: skyline packer, pages per kind, dirty rectangles, LRU eviction under a budget,
+      rasterization on the pool, glyphs drawn when ready
+- [ ] Tests: Unicode line-break and bidi conformance suites; shaping of complex-script samples
+      against reference glyph sequences; atlas packer oracle (no overlap)
+
+## M4 — Style and interaction (0.4.0)
+
+- [ ] Typed style properties and the computed style; inheritance; the Rust style API
+- [ ] PSS parser (own, fuzzed, line and column errors), selectors, specificity, variables,
+      `@theme`, `@when` conditions, transitions and `@keyframes` (DECISIONS #18)
+- [ ] Cascade with matched-rule sharing and dependency bits; hot reload keeping the previous sheet
+- [ ] Input: `UiInput` events, hit testing (transforms, clips, hit shapes, spatial index),
+      capture and bubble, pointer capture, consumed flags, output requests (DECISIONS #24)
+- [ ] Gestures: click, double click, long press, drag, pan with inertia, pinch
+- [ ] Focus: sequential and spatial navigation, links, wrapping, memory, scopes and traps,
+      modality and `:focus-visible`, scroll into view (DECISIONS #25)
+- [ ] Animation: transitions, keyframes, tweens, springs, paint-only fast path, reduced motion
+      (DECISIONS #26)
+- [ ] Tests: the cascade against a naive matcher; navigation scripts over generated grids;
+      input scripts asserting events and focus
+
+## M5 — Views and game widgets (0.5.0)
+
+- [ ] Views: elements, `show`, `for … keyed`, `dynamic`, components; the builder API; the `view!`
+      macro (DECISIONS #16)
+- [ ] The immediate facade with call-site and explicit keys, reconciliation, no-op frames when
+      unchanged (DECISIONS #17)
+- [ ] The editing model: grapheme-aware cursor and selection, clipboard requests, IME
+      composition, undo and redo, filters, password masking
+- [ ] Game widget set and containers, overlays and text input (architecture §14)
+- [ ] The default theme: dark and light, density variables, colorblind-safe accents
+- [ ] `UiEvents` to the game; typed messages and callbacks
+- [ ] Tests: keyed reconciliation equals a rebuild (proptest); widget behavior scripts with mouse,
+      touch and gamepad actions
+- [ ] `ui_sim`: HUD, menu navigated by actions, text field, inventory with drag and drop
+
+## M6 — Renderer bridge and world-space UI (0.6.0)
+
+- [ ] Renderer additions upstream (architecture §17): UI batch kinds, UI into render-to-texture
+- [ ] `pragma_ui_renderer`: `UiMesh` to the UI path, atlas pages by asset commands, images,
+      viewport nodes, world panels (DECISIONS #12)
+- [ ] World-anchored elements: projection, culling, distance scaling, edge clamping with
+      indicators, decluttering (DECISIONS #29)
+- [ ] World panels: roots rendered to textures, input from ray hits, `pointer_from_ray`
+- [ ] `examples/` workspace with `winit` and a bundled open font: real input, IME, DPI changes,
+      resize (DECISIONS #36)
+- [ ] Golden images on WARP and lavapipe in CI
+
+## M7 — Tools, accessibility, localization (0.7.0)
+
+- [ ] Virtualization: list, table (sortable, resizable columns), tree with lazy children
+      (DECISIONS #33)
+- [ ] Menus, menu bar, context menu, combo box with search, color picker, property grid
+      (`Inspect`), drag and drop between widgets, docking within a root
+- [ ] `pragma_ui_a11y`: AccessKit `TreeUpdate`, incremental, roles and actions from behaviors
+      (DECISIONS #27)
+- [ ] Accessibility settings: scale, contrast and colorblind themes, hit-target minimum,
+      hold-to-confirm
+- [ ] `Localizer` hook, reactive keys, live language switching, pseudo-localization (DECISIONS #28)
+- [ ] Color glyphs: `COLR` v0, `CBDT`, `sbix`
+- [ ] The inspector overlay (DECISIONS #35)
+- [ ] Benchmark: a 1 000 000-row table scrolled
+
+## M8 — ECS bridge and hardening (0.8.0)
+
+- [ ] `pragma_ui_ecs`: components and resources bound to signals, UI events to ECS events
+      (DECISIONS #13)
+- [ ] cargo-fuzz targets: PSS parser, font parsing, shaping input, layout trees, input scripts
+- [ ] Benchmarks with a gate in CI (as pragma.core); replay benchmarks of recorded sessions
+- [ ] `cargo semver-checks` in CI
+- [ ] Budgets of DECISIONS #32 met and gated
+
+## M9 — 1.0.0
+
+- [ ] API review: `#[non_exhaustive]` where enums grow, names, docs with examples on every item
+- [ ] Publication to crates.io (`publish = true`), docs.rs metadata
+
+## Out of scope
+
+Windowing and OS input, GPU code, image and font file loading by path, system font discovery,
+localization data and formats, a markup language before 1.0, a visual UI editor, a web or HTML
+renderer (DECISIONS #1, #10). These belong to engines and tools built on top.
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| Text is the largest surface (Unicode, fonts, IME) and the most hostile input | pure-Rust established crates for shaping and Unicode data; own rasterizers checked against oracles; conformance suites; fuzzing of fonts and strings from M3 |
+| An own layout engine diverges from CSS behavior users expect | Taffy as an oracle on the shared subset; a documented subset; anchors for what CSS lacks |
+| Reactive graphs become hard to debug | the inspector's signal graph, settle-limit warnings naming signals, deterministic order |
+| The immediate facade reconciles too much in large panels | keyed calls, no-op frames when unchanged, guidance to use views for large game screens |
+| Renderer UI path not ready when M6 starts | M1–M5 are headless and verified by mesh hashes; the bridge waits for renderer M4; examples can draw meshes with `pragma_rhi` directly meanwhile |
+| Scope creep ("the UI could also load images, do markup, be an editor") | "Out of scope" + DECISIONS #1, #10 |
+| Gamepad navigation feels wrong on irregular layouts | geometry scoring plus explicit links and container memory; navigation scripts in tests |
