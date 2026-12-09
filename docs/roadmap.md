@@ -24,6 +24,11 @@ Legend: ✅ done · 🚧 in progress · 📋 planned
 Renderer additions the milestones need are listed in `docs/architecture.md` §17; each is done in
 pragma.component-renderer first. M6 also needs the renderer's UI path (renderer M4).
 
+**Editor first.** The ecosystem's first goal is a minimal working editor built on this UI
+(pragma.engine `docs/roadmap.md`, engine DECISIONS #4). The UI is its longest chain, so the
+[editor slice](#editor-slice) U1–U5 is pulled ahead of the milestone order and starts at once,
+headless. Slice items keep the designed public API; only internals may be simpler.
+
 ---
 
 ## M0 — Foundation and design ✅
@@ -194,6 +199,51 @@ pragma.component-renderer first. M6 also needs the renderer's UI path (renderer 
 
 - [ ] API review: `#[non_exhaustive]` where enums grow, names, docs with examples on every item
 - [ ] Publication to crates.io (`publish = true`), docs.rs metadata
+
+## Editor slice
+
+Stages E0–E3 of pragma.engine `docs/roadmap.md`. Each item is the named milestone's item, done
+earlier; the milestone stays open until its remaining items land.
+
+**U1 (E0) — from M1**
+- [ ] Geometry and color, ids, the node tree, behaviors, `UiCommands`, `UiInput`, `UiOutput`,
+      `UiReport`, the transactional `Cx`, panic containment, the `Ui::frame` skeleton
+- [ ] `UiTester` (`pragma_ui_test`) and `ui_sim` with a mesh hash from the first frame
+- [ ] **Proposal, to be decided here by a decision record:** the reactive runtime (signals,
+      memos, effects) may land after the immediate facade (U4), since the editor uses only the
+      facade; if rejected, it stays in U1
+
+**U2 (E2) — from M2**
+- [ ] `flex`, `stack`, `absolute` (anchors and grid later); the measure protocol and its cache
+- [ ] Scroll containers; physical pixel snapping; the `Constant` scale mode
+- [ ] `DrawList`: rounded rectangles, borders, images, 9-slice (shadows and gradients later);
+      `UiMesh` with batches, clips and the damage list
+
+**U3 (E2) — from M3**
+- [ ] Fonts from bytes; one bundled open font covering Latin and Cyrillic; shaping with
+      `rustybuzz`; simple line breaking, alignment, truncation with ellipsis; text measure
+- [ ] The coverage rasterizer and a glyph atlas with eviction under a budget
+- [ ] Later in M3: fallback chains, bidi, MSDF, rich spans
+
+**U4 (E2) — from M4 and M5**
+- [ ] `UiInput` events, hit testing (without transforms first), capture and bubble, pointer
+      capture, click, double click and drag; sequential keyboard focus with `:focus-visible`
+- [ ] Styles through the Rust API and theme constants (PSS, cascade and hot reload later)
+- [ ] **The immediate facade** with call-site and explicit keys, reconciliation, no-op frames
+- [ ] Widgets: label, button, checkbox, slider and drag value, single-line text field (on the
+      rope buffer of DECISIONS #54, without IME first), collapsing header, scroll area
+- [ ] The default dark theme
+
+**U4b (E2) — from M6**
+- [ ] `pragma_ui_renderer`: `UiMesh` to the renderer's UI path, atlas pages by asset commands
+      (needs the renderer's slice R2)
+
+**U5 (E3) — from M7 and M6**
+- [ ] Tree with lazy children, virtualized list, menu bar and context menu
+- [ ] Property grid (`Inspect`) over the runtime's type registry with field access (engine
+      DECISIONS #7: one reflection mechanism, no UI-only one)
+- [ ] Docking within a root: splits and tabs
+- [ ] Viewport nodes from M6: a renderer texture inside the UI, input forwarded to its owner
 
 ## Out of scope
 
