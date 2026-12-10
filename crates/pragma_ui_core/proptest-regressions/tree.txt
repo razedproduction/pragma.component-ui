@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc c7f11901083eee98b95eac0427fc802456f4ec3155ca1b5c24d92aefb02628e9 # shrinks to txs = [([Spawn(0, None), Spawn(0, None)], false, false), ([Spawn(0, None), Spawn(0, None), Spawn(0, None), Spawn(0, None)], false, false), ([Spawn(0, None), Spawn(0, None), Spawn(0, None)], false, false), ([Spawn(0, None), Spawn(0, None), Spawn(70, None), Despawn(52)], false, false)]
+cc 9d2ee84d0e7064c047ad553edfc26c52b2d870721264b48722c43019589baeca # shrinks to txs = [([Spawn(0, None), Despawn(18)], false, false), ([Spawn(2, None), Spawn(2, None), Spawn(103, None), Spawn(10, None), Spawn(0, None), Despawn(180), Despawn(130)], false, false), ([Spawn(10, None)], false, false), ([Spawn(2, None)], false, false), ([Spawn(101, None), Spawn(18, None), Spawn(35, None), Despawn(4), Spawn(10, None), Spawn(2, None), Despawn(182), Despawn(25)], true, false)]

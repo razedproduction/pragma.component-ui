@@ -1,27 +1,58 @@
-//! The foundation of the pragma UI.
+//! The foundation of the pragma UI: plain data and the retained tree, shared by every crate.
 //!
-//! **Status: M0, repository foundation.** This crate holds the UI's error type; the design of
-//! everything below is in `docs/architecture.md` and lands milestone by milestone
-//! (`docs/roadmap.md`).
+//! **Status: editor slice U1 (roadmap M1, in progress).** The design of everything is in
+//! `docs/architecture.md`; this crate holds:
 //!
-//! What this crate will own (roadmap M1):
+//! | Module | What |
+//! |---|---|
+//! | [`geometry`] | `Vec2`, `Size`, `Rect`, `Affine2`, `Edges`, `Corners` (NaN-safe, `libm`) |
+//! | [`color`] | `Color` (sRGB, straight alpha) and `LinearColor` (blending) |
+//! | [`length`] | `Length` in style units, resolved to logical pixels |
+//! | [`id`] | the UI's own generational ids and their allocator (DECISIONS.md #37) |
+//! | [`key`] | `NodeKey`s and `KeyPath`s (DECISIONS.md #37) |
+//! | [`tree`] | `NodeTree`: SoA tables, links, dirty bits, iterative traversal, transactions |
+//! | [`commands`] | `UiCommands`: `Send` buffers with local ids and receipts (DECISIONS.md #38) |
+//! | [`input`] | `UiInput` and its events, per user (DECISIONS.md #24, #44) |
+//! | [`output`] | `UiOutput`: the mesh, consumed input and requests to the engine |
+//! | [`mesh`] | the versioned `UiMesh` format (DECISIONS.md #23, #49) |
+//! | [`report`] | `UiReport`: counters and `UiWarning`s with stable codes (DECISIONS.md #50) |
+//! | [`limits`] | `UiLimits`: hard limits on the tree and per-frame work |
+//! | [`hash`] | `StableHasher` for replay hashes (DECISIONS.md #31, #53) |
 //!
-//! - **Plain data shared by every crate**: geometry (`Vec2`, `Rect`, `Affine2`), color (linear
-//!   and sRGB), lengths and units, edges and corners.
-//! - **Ids and the node tree**: the UI's own generational ids with iteration and `to_bits`
-//!   (DECISIONS.md #37), keys and key paths, parent and sibling links, dirty flags per stage
-//!   (style, layout, paint), behaviors attached to nodes.
-//! - **The reactive runtime**: signals, memos and effects owned by nodes, flushed in a
-//!   deterministic order once per frame (`docs/architecture.md` §5).
-//! - **Commands**: `UiCommands`, plain `Send` data with local ids resolved when the buffer is
-//!   applied (DECISIONS.md #38), the way other threads change the UI (§3).
-//! - **Input and draw data**: `UiInput` events in, `DrawList` primitives and the `UiMesh`
-//!   format out, so the layer-1 crates agree without depending on each other.
+//! The reactive runtime (signals, memos, effects) lands after the immediate facade
+//! (DECISIONS.md #56); the tree's dirty bits and per-node ownership are what it binds to.
+//!
+//! ```
+//! use pragma_ui_core::commands::UiCommands;
+//! use pragma_ui_core::limits::UiLimits;
+//! use pragma_ui_core::tree::{NodeDesc, NodeTree};
+//!
+//! let mut tree = NodeTree::new(UiLimits::default());
+//! let mut cmds = UiCommands::new();
+//! let hud = cmds.spawn_root(NodeDesc::element().with_key("hud"));
+//! cmds.spawn(hud, NodeDesc::element().with_key("health"));
+//! cmds.apply(&mut tree)?;
+//! assert!(tree.find("hud/health").is_some());
+//! # Ok::<(), pragma_ui_core::UiError>(())
+//! ```
 //!
 //! The crate re-exports the [`pragma_core`] it is built with.
 #![forbid(unsafe_code)]
 
+pub mod color;
+pub mod commands;
 mod error;
+pub mod geometry;
+pub mod hash;
+pub mod id;
+pub mod input;
+pub mod key;
+pub mod length;
+pub mod limits;
+pub mod mesh;
+pub mod output;
+pub mod report;
+pub mod tree;
 
 pub use error::UiError;
 
