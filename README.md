@@ -32,9 +32,12 @@ core's pool and frame graph, so one engine has one scheduler.
 
 ## Status
 
-**0.0.1 — M0, foundation and design.** The workspace, crates, CI and the full design are in
-place; implementation starts with M1 (the core). See the [roadmap](docs/roadmap.md) and the
-[architecture](docs/architecture.md).
+**0.0.1 — editor slice U1 (M1 in progress).** The headless core is in: geometry and color, the
+UI's own ids and keys, the retained node tree with journaled transactions, `UiCommands`,
+`UiInput`/`UiOutput`/`UiReport` with stable warning codes, behaviors with transactional `Cx`
+handlers and panic containment, the `Ui::frame` skeleton, the `UiTester` harness and the
+`ui_sim` example, verified frame by frame on 1 and 4 workers. Next: layout and paint (U2). See
+the [roadmap](docs/roadmap.md) and the [architecture](docs/architecture.md).
 
 ## Design at a glance
 
@@ -80,7 +83,7 @@ place; implementation starts with M1 (the core). See the [roadmap](docs/roadmap.
 
 | Layer | Crate | What it is | Facade feature |
 |---|---|---|---|
-| 0 | `pragma_ui_core` | Geometry, ids, node tree, reactive runtime, commands, input and draw data | always |
+| 0 | `pragma_ui_core` | Geometry, ids, node tree, commands, input and draw data (reactive runtime: DECISIONS #56) | always |
 | 1 | `pragma_ui_style` | Style model, PSS sheets, cascade, themes, transitions | always |
 | 1 | `pragma_ui_text` | Fonts, shaping, bidi, line breaking, glyph atlases, editing | always |
 | 1 | `pragma_ui_layout` | Flex, grid, stack, anchors, absolute | always |

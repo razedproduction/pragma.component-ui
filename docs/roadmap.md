@@ -11,7 +11,7 @@ Legend: ✅ done · 🚧 in progress · 📋 planned
 | Milestone | Version | Essence | Status |
 |---|---|---|---|
 | M0 | 0.0.1 | Repository foundation and design | ✅ |
-| M1 | 0.1.0 | Core: node tree, ids, reactive runtime, commands, the frame skeleton, determinism, reports | 📋 |
+| M1 | 0.1.0 | Core: node tree, ids, reactive runtime, commands, the frame skeleton, determinism, reports | 🚧 |
 | M2 | 0.2.0 | Layout and paint: flex, stack, anchors, absolute, grid; scaling and snapping; `UiMesh`, caches, layers; replay | 📋 |
 | M3 | 0.3.0 | Text: fonts, fallback, shaping, bidi, line breaking, paragraphs, coverage and MSDF atlases | 📋 |
 | M4 | 0.4.0 | Style and interaction: PSS, cascade, themes, hot reload; input, hit testing, gestures, focus, spatial navigation; animation | 📋 |
@@ -50,33 +50,42 @@ headless. Slice items keep the designed public API; only internals may be simple
 
 ## M1 — Core (0.1.0)
 
-- [ ] Geometry, color (sRGB and linear), lengths and units, edges and corners
-- [ ] Ids: own generational allocator with iteration and `to_bits` (DECISIONS #37); `NodeKey`s
+Editor slice U1 landed the items checked below (DECISIONS #56–#58); the reactive runtime follows
+the immediate facade (DECISIONS #56).
+
+- [x] Geometry, color (sRGB and linear), lengths and units, edges and corners
+- [x] Ids: own generational allocator with iteration and `to_bits` (DECISIONS #37); `NodeKey`s
       and key paths
-- [ ] Node tree: SoA tables, node kinds, parent and sibling links, dirty bits per stage,
-      iterative traversal, limits on depth and count
-- [ ] Behaviors: the trait, attachment, ownership and disposal with the node
+- [x] Node tree: SoA tables, node kinds, parent and sibling links, dirty bits per stage,
+      iterative traversal, limits on depth and count; journaled transactions (DECISIONS #58)
+- [x] Behaviors: the trait, attachment, ownership and disposal with the node
 - [ ] Reactive runtime: signals, memos, effects in an arena; batched, topological, ordered flush;
-      settle limit; disposal with the owner node
-- [ ] `UiCommands` with local ids and receipts, applied in hand-over order (DECISIONS #38);
+      settle limit; disposal with the owner node — after U4 (DECISIONS #56)
+- [x] `UiCommands` with local ids and receipts, applied in hand-over order (DECISIONS #38);
       `UiInput` (with `UserId`, DECISIONS #44), `UiOutput` and `UiReport` types
-- [ ] Transactional `Cx`: staged changes committed on success, discarded on panic or error;
+- [x] Transactional `Cx`: staged changes committed on success, discarded on panic or error;
       behaviors moved out while running; deferred self-despawn (DECISIONS #39)
-- [ ] `UiWarning` with stable codes, key paths and source locations (DECISIONS #50)
+- [x] `UiWarning` with stable codes, key paths and source locations (DECISIONS #50, #58)
 - [ ] Memory budgets and limits in `UiSettings`; the bounded-cache building block with LRU
-      eviction and counters (DECISIONS #40)
-- [ ] `Ui::frame`: the eight stages as a skeleton (stages 4–7 trivially pass-through), dirty-only
+      eviction and counters (DECISIONS #40) — U1: hard limits (`UiLimits`); budgets and the
+      bounded cache with the first cache (U2)
+- [x] `Ui::frame`: the eight stages as a skeleton (stages 4–7 trivially pass-through), dirty-only
       visits, an idle frame that does nothing
 - [ ] Determinism contract (DECISIONS #31, #53): time from `UiInput`, ordered flushes, fixed
-      chunking, `libm` for transcendental functions
-- [ ] `UiSettings` structure; profiling scopes, counters, `tracing` spans (DECISIONS #35)
-- [ ] Panic containment around behaviors and effects, quarantine and `retry` (DECISIONS #30)
+      chunking, `libm` for transcendental functions — U1: time from `UiInput`, ordered events
+      and commits, `libm`, stable hashes; fixed chunking with the first parallel stage (U2)
+- [ ] `UiSettings` structure; profiling scopes, counters, `tracing` spans (DECISIONS #35) — U1:
+      `UiSettings` and per-frame counters; scopes and spans remain
+- [x] Panic containment around behaviors (effects with the reactive runtime), quarantine and
+      `retry` (DECISIONS #30)
 - [ ] Tests: the reactive runtime against a naive recompute-all oracle (proptest); disposal leaves
-      nothing behind; an allocation-free idle frame
-- [ ] `pragma_ui_test`: `UiTester` stepping frames, queries by key path, tree dumps (DECISIONS #51)
-- [ ] Tests: a panicking handler leaves the tree exactly as before it ran
+      nothing behind; an allocation-free idle frame — U1: disposal and allocation-free idle and
+      ticking frames are tested; the reactive oracle comes with the runtime
+- [x] `pragma_ui_test`: `UiTester` stepping frames, queries by key path, tree dumps (DECISIONS #51)
+- [x] Tests: a panicking handler leaves the tree exactly as before it ran
 - [ ] Example `ui_sim`: a tree driven by signals and commands, a per-frame report hash equal on 1
-      and N workers
+      and N workers — U1: commands, behaviors and per-frame mesh and report hashes equal on 1
+      and 4 workers (`--verify` in CI); signals join with the reactive runtime
 
 ## M2 — Layout and paint (0.2.0)
 
@@ -205,13 +214,14 @@ headless. Slice items keep the designed public API; only internals may be simple
 Stages E0–E3 of pragma.engine `docs/roadmap.md`. Each item is the named milestone's item, done
 earlier; the milestone stays open until its remaining items land.
 
-**U1 (E0) — from M1**
-- [ ] Geometry and color, ids, the node tree, behaviors, `UiCommands`, `UiInput`, `UiOutput`,
+**U1 (E0) — from M1** ✅
+- [x] Geometry and color, ids, the node tree, behaviors, `UiCommands`, `UiInput`, `UiOutput`,
       `UiReport`, the transactional `Cx`, panic containment, the `Ui::frame` skeleton
-- [ ] `UiTester` (`pragma_ui_test`) and `ui_sim` with a mesh hash from the first frame
-- [ ] **Proposal, to be decided here by a decision record:** the reactive runtime (signals,
-      memos, effects) may land after the immediate facade (U4), since the editor uses only the
-      facade; if rejected, it stays in U1
+- [x] `UiTester` (`pragma_ui_test`) and `ui_sim` with a mesh hash from the first frame
+      (`ui_sim --verify`: every frame equal on 1 and 4 workers, in CI)
+- [x] **Proposal, decided by DECISIONS #56: accepted.** The reactive runtime (signals, memos,
+      effects) lands after the immediate facade (U4) and before views (M5); U1 builds the hooks
+      it binds to
 
 **U2 (E2) — from M2**
 - [ ] `flex`, `stack`, `absolute` (anchors and grid later); the measure protocol and its cache

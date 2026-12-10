@@ -31,6 +31,11 @@ pragma_core = "1.1.0"
 # External - pure Rust only (deny.toml). Text shaping, font parsing and Unicode crates join the
 # tree with the milestone that uses them (DECISIONS.md #19).
 thiserror = "2.0.21"
+# Transcendental functions identical on every platform (DECISIONS.md #53).
+libm = "0.2.16"
+
+# Development only: property tests against naive oracles (CONTRIBUTING.md, module contract).
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 missing_docs = "warn"

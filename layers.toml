@@ -27,6 +27,8 @@ pragma_ui          = 4   # facade: re-exports, prelude, features
 # The `unsafe` budget: the exact number of occurrences of the keyword in a file's code and the
 # decisions that allowed them. Growth only with a new entry in DECISIONS.md.
 [unsafe_budget]
+# The counting global allocator of the allocation-free-frame test (a test binary, not a library).
+"crates/pragma_ui_runtime/tests/alloc.rs" = { count = 9, decisions = [57] }
 
 # Deliberately accepted exceptions to the "no C/C++" rule.
 [purity.accepted]

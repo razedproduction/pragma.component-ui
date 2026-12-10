@@ -1,9 +1,11 @@
 # Architecture
 
-Status: **design** (M0). Nothing below is implemented yet except the crate layout and `UiError`;
-each section names the milestone that implements it (`docs/roadmap.md`). The reasons are in
-`DECISIONS.md`. API sketches are illustrative: names and signatures are settled in the milestone
-that implements them and recorded there.
+Status: **design, with the editor slice U1 implemented** (part of M1): the plain data of §2's
+core crate, the node tree (§4), commands, input and output data, reports (§18), behaviors with
+transactional handlers and panic containment, and the frame skeleton (§3); the settled API is in
+DECISIONS #58. Everything else is design; each section names the milestone that implements it
+(`docs/roadmap.md`). The reasons are in `DECISIONS.md`. API sketches are illustrative: names and
+signatures are settled in the milestone that implements them and recorded there.
 
 The goals, in order of priority when they conflict:
 
@@ -185,7 +187,7 @@ The retained tree is the authority: everything on screen is a node.
   a node from its own handler is deferred to the commit; `Ui::frame` takes `&mut self` and cannot
   be re-entered.
 
-## 5. Reactive state and declarative views (M1 signals, M5 views; DECISIONS #9, #16)
+## 5. Reactive state and declarative views (signals after the immediate facade, M5 views; DECISIONS #9, #16, #56)
 
 ```rust
 // Sketch (M5).
