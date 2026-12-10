@@ -14,6 +14,7 @@ publish = false
 
 [dependencies]
 pragma_ui_runtime = { workspace = true }
+thiserror = { workspace = true }
 
 [lints]
 workspace = true
