@@ -10,9 +10,11 @@ env:
   RUSTFLAGS: -D warnings
   RUSTDOCFLAGS: -D warnings
 
-# M0: the checks every pragma repository runs on every PR. Replays with mesh hashes (M2), golden
-# images through the renderer bridge (M6), fuzzing, semver-checks and the bench gate (M8) join in
-# their milestones (docs/roadmap.md), as in pragma.core and pragma.component-rhi.
+# The checks every pragma repository runs on every PR, plus `ui_sim --verify` (from M1). Replays
+# with mesh hashes (M2), golden images through the renderer bridge (M6), fuzzing, semver-checks and
+# the bench gate (M8) join in their milestones (docs/roadmap.md), as in pragma.core and
+# pragma.component-rhi.
+
 jobs:
   check:
     name: ${{ matrix.os }}
@@ -31,6 +33,9 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --workspace --all-features
       - run: cargo doc --workspace --no-deps --all-features
+      # The headless vertical slice: the same session on 1 and 4 workers, frame by frame
+      # (DECISIONS.md #31, #36).
+      - run: cargo run -p pragma_ui --example ui_sim -- --verify
 
   features:
     name: Each feature of the facade
