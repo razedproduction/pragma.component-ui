@@ -4,7 +4,8 @@ description = "Text for the pragma UI: fonts, fallback, shaping, bidi, line brea
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+# The bundled font (feature `bundled-font`) is under the SIL OFL 1.1 (fonts/OFL.txt).
+license = "MIT AND OFL-1.1"
 authors.workspace = true
 repository.workspace = true
 keywords.workspace = true
@@ -12,8 +13,23 @@ categories.workspace = true
 # Unpublished until the API review (DECISIONS.md #4).
 publish = false
 
+include = ["src/**", "fonts/**", "Cargo.toml"]
+
+[features]
+# Noto Sans (Latin and Cyrillic subset, SIL OFL 1.1) compiled in as `bundled::NOTO_SANS`
+# (DECISIONS.md #60).
+bundled-font = []
+
 [dependencies]
 pragma_ui_core = { workspace = true }
+thiserror = { workspace = true }
+libm = { workspace = true }
+rustybuzz = { workspace = true }
+unicode-linebreak = { workspace = true }
+unicode-segmentation = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
 
 [lints]
 workspace = true
