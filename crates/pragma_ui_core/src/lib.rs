@@ -1,6 +1,6 @@
 //! The foundation of the pragma UI: plain data and the retained tree, shared by every crate.
 //!
-//! **Status: editor slice U1 (roadmap M1, in progress).** The design of everything is in
+//! **Status: editor slices U1–U4 (roadmap M1–M5, in progress).** The design of everything is in
 //! `docs/architecture.md`; this crate holds:
 //!
 //! | Module | What |
@@ -15,6 +15,10 @@
 //! | [`input`] | `UiInput` and its events, per user (DECISIONS.md #24, #44) |
 //! | [`output`] | `UiOutput`: the mesh, consumed input and requests to the engine |
 //! | [`mesh`] | the versioned `UiMesh` format (DECISIONS.md #23, #49) |
+//! | [`draw`] | `DrawList`: the primitives painting a node produces (DECISIONS.md #23) |
+//! | [`texture`] | atlas pages and images with CPU copies and dirty rectangles (DECISIONS.md #52) |
+//! | [`props`] | layout and text property values shared by layout, text and style (DECISIONS.md #59) |
+//! | [`cache`] | `BoundedCache`: byte budgets and LRU eviction for every cache (DECISIONS.md #40) |
 //! | [`report`] | `UiReport`: counters and `UiWarning`s with stable codes (DECISIONS.md #50) |
 //! | [`limits`] | `UiLimits`: hard limits on the tree and per-frame work |
 //! | [`hash`] | `StableHasher` for replay hashes (DECISIONS.md #31, #53) |
@@ -39,8 +43,10 @@
 //! The crate re-exports the [`pragma_core`] it is built with.
 #![forbid(unsafe_code)]
 
+pub mod cache;
 pub mod color;
 pub mod commands;
+pub mod draw;
 mod error;
 pub mod geometry;
 pub mod hash;
@@ -51,7 +57,9 @@ pub mod length;
 pub mod limits;
 pub mod mesh;
 pub mod output;
+pub mod props;
 pub mod report;
+pub mod texture;
 pub mod tree;
 
 pub use error::UiError;
