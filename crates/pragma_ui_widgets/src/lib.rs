@@ -42,8 +42,14 @@
 #![forbid(unsafe_code)]
 
 pub mod behaviors;
+pub mod dock;
+pub mod inspect;
+pub mod list;
+mod popup;
 mod theme;
+mod viewport;
 
+use core::hash::Hash;
 use core::ops::RangeInclusive;
 use core::panic::Location;
 use std::sync::Arc;
@@ -55,8 +61,20 @@ use pragma_ui_runtime::core::tree::NodeKind;
 use pragma_ui_runtime::style::{StateFlags, Style, StyleRules};
 use pragma_ui_runtime::{Im, Ui};
 
-pub use behaviors::{Collapsible, DragInput, Pressable, ScrollBarDrag, SliderInput, TextEditing};
+pub use behaviors::{
+    Backdrop, Collapsible, DragInput, ItemClick, ItemDrag, ItemInput, Pressable, ScrollBarDrag,
+    SliderInput, TextEditing, ViewportEvent, ViewportInput,
+};
+pub use dock::{DockLayout, DockNode, DockResponse, DropZone, TabId};
+pub use inspect::{
+    EditPhase, GridResponse, Inspect, Property, PropertyEdit, PropertyPath, PropertyTree,
+};
+pub use list::{ListResponse, TreeItem, TreeModel, TreeResponse, TreeState, scroll_list_to_end};
 pub use theme::{Theme, ThemeStyles};
+pub use viewport::ViewportResponse;
+
+use pragma_ui_runtime::core::geometry::Vec2;
+use pragma_ui_runtime::core::texture::ExternalTexture;
 
 /// The runtime this crate is built on.
 pub use pragma_ui_runtime;
@@ -157,6 +175,9 @@ pub trait ImWidgets {
     /// A heading.
     #[track_caller]
     fn heading(&mut self, text: &str) -> Response;
+    /// One line of text that never wraps (list and log rows).
+    #[track_caller]
+    fn row_text(&mut self, text: &str) -> Response;
     /// A horizontal line.
     #[track_caller]
     fn separator(&mut self) -> Response;
@@ -181,6 +202,78 @@ pub trait ImWidgets {
     /// A vertically scrolling area `height` logical pixels high.
     #[track_caller]
     fn scroll_area<R>(&mut self, height: f32, f: impl FnOnce(&mut Im<'_>) -> R) -> R;
+
+    // --- Editor widgets (editor slice U5) ----------------------------------------------------
+
+    /// A themed root without padding that fills the viewport, for an application shell (a menu
+    /// bar, docks): call it first, at the top level. Like [`root`](Self::root), it keeps the
+    /// overlay of popups.
+    #[track_caller]
+    fn app_root<R>(&mut self, f: impl FnOnce(&mut Im<'_>) -> R) -> R;
+    /// A menu bar: call [`menu`](Self::menu) in it.
+    #[track_caller]
+    fn menu_bar<R>(&mut self, f: impl FnOnce(&mut Im<'_>) -> R) -> R;
+    /// A menu of a menu bar: `f` builds its items while it is open (`None` when closed). A
+    /// click opens and closes it; while one menu of a bar is open, hovering another switches.
+    #[track_caller]
+    fn menu<R>(&mut self, title: &str, f: impl FnOnce(&mut Im<'_>) -> R) -> Option<R>;
+    /// An item of a menu or context menu; activating it closes the menu.
+    #[track_caller]
+    fn menu_item(&mut self, text: &str) -> Response;
+    /// A menu item with a shortcut shown on the right and whether it is enabled.
+    #[track_caller]
+    fn menu_item_with(&mut self, text: &str, shortcut: Option<&str>, enabled: bool) -> Response;
+    /// A menu item toggling `value`, with a check mark.
+    #[track_caller]
+    fn menu_check(&mut self, text: &str, value: &mut bool) -> Response;
+    /// A line between menu items.
+    #[track_caller]
+    fn menu_separator(&mut self) -> Response;
+    /// Opens the context menu `key` at `at` (logical pixels), closing any other popup: call it
+    /// on a secondary click, then build it with [`context_menu`](Self::context_menu).
+    fn open_context_menu(&mut self, key: impl Hash, at: Vec2);
+    /// The context menu `key`: `f` builds its items while it is open (`None` when closed).
+    fn context_menu<R>(&mut self, key: impl Hash, f: impl FnOnce(&mut Im<'_>) -> R) -> Option<R>;
+    /// Closes the open menu, context menu or combo list.
+    fn close_popup(&mut self);
+    /// A drop-down choice of one of `options`.
+    #[track_caller]
+    fn combo(&mut self, selected: &mut usize, options: &[&str]) -> Response;
+    /// A virtualized list of `rows` rows `row_height` logical pixels high that fills the rest of
+    /// its column: `row` builds row `i` into the row's node, only for rows in view.
+    #[track_caller]
+    fn virtual_list(
+        &mut self,
+        rows: usize,
+        row_height: f32,
+        row: impl FnMut(&mut Im<'_>, usize),
+    ) -> ListResponse;
+    /// A tree of `model`'s items in a virtualized list: expand and collapse with the arrow or a
+    /// double click, select with a click or the arrow keys, a secondary click asks for a context
+    /// menu. Children are asked for only while expanded.
+    #[track_caller]
+    fn tree_view(&mut self, state: &mut TreeState, model: &mut dyn TreeModel) -> TreeResponse;
+    /// A property grid of `tree`: it never writes; changes come back as edits for the caller
+    /// to apply (as undoable commands).
+    #[track_caller]
+    fn property_grid(&mut self, tree: &PropertyTree) -> GridResponse;
+    /// Docks laid out by `layout` (changed by activating tabs, dragging splitters, dropping
+    /// tabs): `title` names a tab, `content` builds the shown tab of each dock.
+    #[track_caller]
+    fn dock(
+        &mut self,
+        layout: &mut DockLayout,
+        title: &dyn Fn(TabId) -> String,
+        content: impl FnMut(&mut Im<'_>, TabId),
+    ) -> DockResponse;
+    /// A viewport showing the external `texture` of `size` pixels, stretched over the rest of
+    /// its column, with the input over it forwarded in texture pixels.
+    #[track_caller]
+    fn viewport(&mut self, texture: ExternalTexture, size: (u32, u32)) -> ViewportResponse;
+}
+
+fn popup_key(key: impl Hash) -> u64 {
+    pragma_ui_runtime::core::hash::stable_hash(&key) ^ 0x5bd1_e995_a1b2_c3d4
 }
 
 fn container<R>(
@@ -195,6 +288,8 @@ fn container<R>(
 }
 
 fn format_value(v: f32) -> String {
+    // No "-0.00".
+    let v = if v == 0.0 { 0.0 } else { v };
     if v.abs() >= 100.0 {
         format!("{v:.0}")
     } else if v.abs() >= 10.0 {
@@ -208,8 +303,122 @@ impl ImWidgets for Im<'_> {
     #[track_caller]
     fn root<R>(&mut self, f: impl FnOnce(&mut Im<'_>) -> R) -> R {
         let s = styles(self);
-        let at = Location::caller();
-        container(self, at, &s.root, f)
+        let node = self.node_at(NodeKind::Element, Location::caller());
+        self.style(node, &s.root);
+        popup::begin(self, &s);
+        let r = self.children(node, f);
+        popup::end(self, &s);
+        r
+    }
+
+    #[track_caller]
+    fn app_root<R>(&mut self, f: impl FnOnce(&mut Im<'_>) -> R) -> R {
+        let s = styles(self);
+        let node = self.node_at(NodeKind::Element, Location::caller());
+        self.style(node, &s.app_root);
+        popup::begin(self, &s);
+        let r = self.children(node, f);
+        popup::end(self, &s);
+        r
+    }
+
+    #[track_caller]
+    fn menu_bar<R>(&mut self, f: impl FnOnce(&mut Im<'_>) -> R) -> R {
+        let s = styles(self);
+        container(self, Location::caller(), &s.menu_bar, f)
+    }
+
+    #[track_caller]
+    fn menu<R>(&mut self, title: &str, f: impl FnOnce(&mut Im<'_>) -> R) -> Option<R> {
+        popup::menu(self, Location::caller(), title, f)
+    }
+
+    #[track_caller]
+    fn menu_item(&mut self, text: &str) -> Response {
+        popup::menu_item(self, Location::caller(), text, None, None, true)
+    }
+
+    #[track_caller]
+    fn menu_item_with(&mut self, text: &str, shortcut: Option<&str>, enabled: bool) -> Response {
+        popup::menu_item(self, Location::caller(), text, shortcut, None, enabled)
+    }
+
+    #[track_caller]
+    fn menu_check(&mut self, text: &str, value: &mut bool) -> Response {
+        let r = popup::menu_item(self, Location::caller(), text, None, Some(*value), true);
+        if r.clicked {
+            *value = !*value;
+        }
+        r
+    }
+
+    #[track_caller]
+    fn menu_separator(&mut self) -> Response {
+        let s = styles(self);
+        let node = self.node_at(NodeKind::Element, Location::caller());
+        self.style(node, &s.separator);
+        Response::new(self.ui(), node)
+    }
+
+    fn open_context_menu(&mut self, key: impl Hash, at: Vec2) {
+        popup::open(
+            self.ui_mut(),
+            popup::OpenPopup {
+                key: popup_key(key),
+                at,
+                group: 0,
+            },
+        );
+    }
+
+    fn context_menu<R>(&mut self, key: impl Hash, f: impl FnOnce(&mut Im<'_>) -> R) -> Option<R> {
+        popup::build(self, popup_key(key), f)
+    }
+
+    fn close_popup(&mut self) {
+        popup::close(self.ui_mut());
+    }
+
+    #[track_caller]
+    fn combo(&mut self, selected: &mut usize, options: &[&str]) -> Response {
+        popup::combo(self, Location::caller(), selected, options)
+    }
+
+    #[track_caller]
+    fn virtual_list(
+        &mut self,
+        rows: usize,
+        row_height: f32,
+        mut row: impl FnMut(&mut Im<'_>, usize),
+    ) -> ListResponse {
+        list::virtual_list(self, Location::caller(), rows, row_height, |im, i, _| {
+            row(im, i);
+        })
+    }
+
+    #[track_caller]
+    fn tree_view(&mut self, state: &mut TreeState, model: &mut dyn TreeModel) -> TreeResponse {
+        list::tree_view(self, Location::caller(), state, model)
+    }
+
+    #[track_caller]
+    fn property_grid(&mut self, tree: &PropertyTree) -> GridResponse {
+        inspect::property_grid(self, Location::caller(), tree)
+    }
+
+    #[track_caller]
+    fn dock(
+        &mut self,
+        layout: &mut DockLayout,
+        title: &dyn Fn(TabId) -> String,
+        mut content: impl FnMut(&mut Im<'_>, TabId),
+    ) -> DockResponse {
+        dock::dock(self, Location::caller(), layout, title, &mut content)
+    }
+
+    #[track_caller]
+    fn viewport(&mut self, texture: ExternalTexture, size: (u32, u32)) -> ViewportResponse {
+        viewport::viewport(self, Location::caller(), texture, size)
     }
 
     #[track_caller]
@@ -259,6 +468,15 @@ impl ImWidgets for Im<'_> {
         let s = styles(self);
         let node = self.node_at(NodeKind::Text, Location::caller());
         self.style(node, &s.label_muted);
+        self.text(node, text);
+        Response::new(self.ui(), node)
+    }
+
+    #[track_caller]
+    fn row_text(&mut self, text: &str) -> Response {
+        let s = styles(self);
+        let node = self.node_at(NodeKind::Text, Location::caller());
+        self.style(node, &s.row_text);
         self.text(node, text);
         Response::new(self.ui(), node)
     }
