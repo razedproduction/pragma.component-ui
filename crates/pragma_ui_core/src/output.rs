@@ -8,6 +8,7 @@ use crate::geometry::Rect;
 use crate::input::UserId;
 use crate::mesh::UiMesh;
 use crate::report::UiReport;
+use crate::texture::UiTextures;
 
 /// A mouse cursor shape.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -161,6 +162,8 @@ pub struct UiOutput<'a> {
     pub requests: &'a [OutputRequest],
     /// What the frame did: counters and warnings.
     pub report: &'a UiReport,
+    /// The textures batches refer to, with their dirty rectangles.
+    pub textures: UiTextures<'a>,
 }
 
 impl<'a> UiOutput<'a> {
@@ -177,7 +180,15 @@ impl<'a> UiOutput<'a> {
             consumed,
             requests,
             report,
+            textures: UiTextures::EMPTY,
         }
+    }
+
+    /// Sets [`textures`](Self::textures).
+    #[must_use]
+    pub const fn with_textures(mut self, textures: UiTextures<'a>) -> Self {
+        self.textures = textures;
+        self
     }
 
     /// The mesh's [`content_hash`](UiMesh::content_hash).

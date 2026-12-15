@@ -108,3 +108,10 @@ impl LengthContext {
         }
     }
 }
+
+impl From<f32> for Length {
+    /// Logical pixels: `Length::from(8.0) == px(8.0)`.
+    fn from(v: f32) -> Self {
+        Self::Px(v)
+    }
+}

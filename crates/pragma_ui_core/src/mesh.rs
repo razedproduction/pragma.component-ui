@@ -6,12 +6,18 @@
 //! carries a version, and its kinds and vertex attributes are `#[non_exhaustive]`, so new batch
 //! kinds (text, MSDF, materials) arrive without breaking renderers that match with a wildcard.
 //!
-//! Tessellation fills it from roadmap M2; until then frames produce an empty mesh, whose
-//! [`content_hash`](UiMesh::content_hash) is already what replays compare.
+//! The paint crate fills it (roadmap M2, editor slice U2). A renderer needs only indexed,
+//! textured, vertex-colored triangles with one texture and a scissor rectangle per batch — the
+//! renderer's UI path (renderer R2): [`TextureRef::None`] is its white texture,
+//! [`TextureRef::Atlas`] a `Coverage` page, [`TextureRef::Image`] an `Rgba8Srgb` premultiplied
+//! texture. Every vertex of a batch samples the batch's texture the same way; the vertex
+//! [`kind`](UiVertex::kind) repeats it for renderers that merge batches (DECISIONS.md #59).
 
 use core::ops::Range;
 
+use crate::geometry::{Rect, Vec2};
 use crate::hash::StableHasher;
+use crate::id::{ImageId, UiId};
 
 /// The version of the [`UiMesh`] format.
 pub const UI_MESH_VERSION: u32 = 1;
@@ -40,6 +46,13 @@ pub struct UiVertex {
 }
 
 impl UiVertex {
+    /// [`kind`](Self::kind): the color alone; the texture is not sampled.
+    pub const SOLID: u8 = 0;
+    /// [`kind`](Self::kind): the color times the texture's premultiplied RGBA.
+    pub const IMAGE: u8 = 1;
+    /// [`kind`](Self::kind): the color times the coverage in the texture's red channel.
+    pub const COVERAGE: u8 = 2;
+
     /// A vertex from its attributes.
     #[must_use]
     pub const fn new(position: [f32; 2], uv: [f32; 2], color: [u8; 4], kind: u8) -> Self {
@@ -83,25 +96,147 @@ impl ClipRect {
             height,
         }
     }
+
+    /// The smallest whole-pixel rectangle covering `rect` (physical pixels), clamped to
+    /// non-negative coordinates. NaN counts as zero.
+    ///
+    /// ```
+    /// use pragma_ui_core::geometry::{Rect, Vec2};
+    /// use pragma_ui_core::mesh::ClipRect;
+    ///
+    /// let r = ClipRect::from_rect(Rect::new(Vec2::new(-2.0, 1.5), Vec2::new(10.2, 4.0)));
+    /// assert_eq!(r, ClipRect::new(0, 1, 11, 3));
+    /// ```
+    #[must_use]
+    pub fn from_rect(rect: Rect) -> Self {
+        let r = rect.sanitized();
+        let to_u = |v: f32| {
+            let v = v.clamp(0.0, 16_777_216.0);
+            // In range and whole after the clamp and rounding; the cast is exact.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let u = v as u32;
+            u
+        };
+        let x0 = to_u(libm::floorf(r.min.x));
+        let y0 = to_u(libm::floorf(r.min.y));
+        let x1 = to_u(libm::ceilf(r.max.x)).max(x0);
+        let y1 = to_u(libm::ceilf(r.max.y)).max(y0);
+        Self::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
+    }
+
+    /// The right edge.
+    #[must_use]
+    pub const fn right(self) -> u32 {
+        self.x.saturating_add(self.width)
+    }
+
+    /// The bottom edge.
+    #[must_use]
+    pub const fn bottom(self) -> u32 {
+        self.y.saturating_add(self.height)
+    }
+
+    /// Whether it covers no pixel.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.width == 0 || self.height == 0
+    }
+
+    /// The common part (empty when they do not overlap).
+    #[must_use]
+    pub fn intersect(self, other: Self) -> Self {
+        let x = self.x.max(other.x);
+        let y = self.y.max(other.y);
+        let r = self.right().min(other.right());
+        let b = self.bottom().min(other.bottom());
+        Self::new(x, y, r.saturating_sub(x), b.saturating_sub(y))
+    }
+
+    /// The smallest rectangle covering both (an empty one is ignored).
+    #[must_use]
+    pub fn union(self, other: Self) -> Self {
+        if self.is_empty() {
+            return other;
+        }
+        if other.is_empty() {
+            return self;
+        }
+        let x = self.x.min(other.x);
+        let y = self.y.min(other.y);
+        let r = self.right().max(other.right());
+        let b = self.bottom().max(other.bottom());
+        Self::new(x, y, r.saturating_sub(x), b.saturating_sub(y))
+    }
+
+    /// Whether the two share a pixel.
+    #[must_use]
+    pub fn overlaps(self, other: Self) -> bool {
+        !self.intersect(other).is_empty()
+    }
+
+    /// The rectangle in `f32` physical pixels.
+    #[must_use]
+    pub fn to_rect(self) -> Rect {
+        #[allow(clippy::cast_precision_loss)]
+        let f = |v: u32| v as f32;
+        Rect::new(
+            Vec2::new(f(self.x), f(self.y)),
+            Vec2::new(f(self.right()), f(self.bottom())),
+        )
+    }
 }
 
 /// The texture a batch samples.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum TextureRef {
-    /// No texture: solid color.
+    /// No texture: every vertex is [`UiVertex::SOLID`].
     #[default]
     None,
+    /// A glyph atlas page: [`UiTextures::atlas`](crate::texture::UiTextures::atlas)`[i]`.
+    Atlas(u32),
+    /// An image added to the UI.
+    Image(ImageId),
 }
 
-/// How a batch is drawn. Text, image, color-glyph and material kinds join with the milestones
-/// that produce them (roadmap M2, M3, M6).
+impl TextureRef {
+    fn hash_into(self, h: &mut StableHasher) {
+        match self {
+            Self::None => h.write_u8(0),
+            Self::Atlas(page) => {
+                h.write_u8(1);
+                h.write_u32(page);
+            }
+            Self::Image(id) => {
+                h.write_u8(2);
+                h.write_u64(id.to_bits());
+            }
+        }
+    }
+}
+
+/// How a batch is drawn: the fragment path a renderer selects. Color-glyph, MSDF and material
+/// kinds join with the milestones that produce them (roadmap M3, M6).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum BatchKind {
-    /// Solid, vertex-colored triangles (optionally textured by `TextureRef`).
+    /// Vertex-colored triangles; the texture, if any, is sampled per vertex kind.
     #[default]
     Solid,
+    /// Coverage text from an `R8` atlas page, mixed with solid geometry.
+    CoverageText,
+    /// An RGBA image, mixed with solid geometry.
+    Image,
+}
+
+impl BatchKind {
+    const fn code(self) -> u8 {
+        match self {
+            Self::Solid => 0,
+            Self::CoverageText => 1,
+            Self::Image => 2,
+        }
+    }
 }
 
 /// A run of indices drawn with one texture, clip and kind.
@@ -223,6 +358,16 @@ impl UiMesh {
         self.damage.clear();
     }
 
+    /// Mutable access to every buffer, for the code that builds the mesh (the paint crate).
+    pub fn parts_mut(&mut self) -> MeshPartsMut<'_> {
+        MeshPartsMut {
+            vertices: &mut self.vertices,
+            indices: &mut self.indices,
+            batches: &mut self.batches,
+            damage: &mut self.damage,
+        }
+    }
+
     /// A stable 64-bit hash of the content (version, vertices, indices, batches; not the
     /// damage), equal on every platform and worker count (DECISIONS.md #31, #53).
     #[must_use]
@@ -245,16 +390,26 @@ impl UiMesh {
         for b in &self.batches {
             h.write_u32(b.indices.start);
             h.write_u32(b.indices.end);
-            h.write_u8(match b.texture {
-                TextureRef::None => 0,
-            });
+            b.texture.hash_into(&mut h);
             for c in [b.clip.x, b.clip.y, b.clip.width, b.clip.height] {
                 h.write_u32(c);
             }
-            h.write_u8(match b.kind {
-                BatchKind::Solid => 0,
-            });
+            h.write_u8(b.kind.code());
         }
         h.finish()
     }
+}
+
+/// The buffers of a [`UiMesh`], borrowed for building it.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct MeshPartsMut<'a> {
+    /// The vertices.
+    pub vertices: &'a mut Vec<UiVertex>,
+    /// The indices.
+    pub indices: &'a mut Vec<u32>,
+    /// The batches.
+    pub batches: &'a mut Vec<UiBatch>,
+    /// The damage list.
+    pub damage: &'a mut Vec<ClipRect>,
 }

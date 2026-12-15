@@ -71,7 +71,11 @@ pub mod prelude {
     pub use pragma_ui_runtime::core::report::{UiReport, UiWarning, WarningCode};
     pub use pragma_ui_runtime::core::tree::{NodeDesc, NodeKind};
     pub use pragma_ui_runtime::pragma_core::jobs::{PoolConfig, ThreadPool};
+    pub use pragma_ui_runtime::style::{StateFlags, Style, StylePatch, StyleRules};
     pub use pragma_ui_runtime::{
-        Behavior, Cx, HandlerError, HandlerResult, Ui, UiEvent, UiSettings,
+        Behavior, Cx, HandlerError, HandlerResult, Im, Phase, TextSelection, Ui, UiEvent,
+        UiSettings,
     };
+    #[cfg(feature = "widgets")]
+    pub use pragma_ui_widgets::{ImWidgets, Response, Theme};
 }

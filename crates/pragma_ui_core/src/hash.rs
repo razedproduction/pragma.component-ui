@@ -85,3 +85,49 @@ impl StableHasher {
         self.0
     }
 }
+
+impl core::hash::Hasher for StableHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        self.write_bytes(bytes);
+    }
+}
+
+/// A `BuildHasher` of [`StableHasher`]s, for hash maps whose behavior must not depend on a
+/// random seed (DECISIONS.md #31).
+///
+/// ```
+/// use std::collections::HashMap;
+/// use pragma_ui_core::hash::StableBuildHasher;
+///
+/// let mut m: HashMap<u32, &str, StableBuildHasher> = HashMap::default();
+/// m.insert(1, "one");
+/// assert_eq!(m.get(&1), Some(&"one"));
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StableBuildHasher;
+
+impl core::hash::BuildHasher for StableBuildHasher {
+    type Hasher = StableHasher;
+
+    fn build_hasher(&self) -> StableHasher {
+        StableHasher::new()
+    }
+}
+
+/// The stable hash of one value through its `Hash` implementation.
+///
+/// ```
+/// use pragma_ui_core::hash::stable_hash;
+///
+/// assert_eq!(stable_hash(&"abc"), stable_hash(&"abc"));
+/// ```
+#[must_use]
+pub fn stable_hash<T: core::hash::Hash + ?Sized>(value: &T) -> u64 {
+    let mut h = StableHasher::new();
+    value.hash(&mut h);
+    h.0
+}

@@ -4,13 +4,18 @@ use core::any::Any;
 use core::panic::Location;
 
 use crate::Behavior;
+use crate::behavior::Phase;
 use crate::core::UiError;
 use crate::core::commands::Message;
+use crate::core::geometry::{Rect, Size, Vec2};
 use crate::core::id::NodeId;
+use crate::core::input::UserId;
 use crate::core::key::NodeKey;
 use crate::core::output::OutputRequest;
 use crate::core::report::SourceLocation;
 use crate::core::tree::{NodeDesc, NodeTree};
+use crate::nodes::{NodeStore, TextSelection};
+use crate::style::StateFlags;
 
 /// A staged change.
 pub(crate) enum Op {
@@ -40,6 +45,19 @@ pub(crate) enum Op {
         behavior: u32,
     },
     Request(OutputRequest),
+    SetText(NodeId, String),
+    SetState(NodeId, StateFlags, bool),
+    Selection(NodeId, Option<TextSelection>),
+    Focus {
+        node: Option<NodeId>,
+        user: UserId,
+        visible: bool,
+    },
+    Capture {
+        node: Option<NodeId>,
+        user: UserId,
+    },
+    Scroll(NodeId, [f64; 2]),
 }
 
 /// The staged changes of one handler; reused between handlers, so a handler that stages the
@@ -51,6 +69,8 @@ pub(crate) struct Stage {
     pub(crate) reserved: Vec<NodeId>,
     /// A failure while staging, which rejects the commit.
     pub(crate) error: Option<UiError>,
+    /// The handler stopped the event's propagation.
+    pub(crate) stopped: bool,
 }
 
 /// The context of a handler: read access to the tree as it was before the handler ran, and
@@ -90,6 +110,10 @@ pub struct Cx<'a> {
     pub(crate) time: f64,
     pub(crate) dt: f32,
     pub(crate) frame: u64,
+    pub(crate) nodes: &'a NodeStore,
+    pub(crate) phase: Phase,
+    pub(crate) user: UserId,
+    pub(crate) focused: Option<NodeId>,
 }
 
 impl core::fmt::Debug for Cx<'_> {
@@ -225,6 +249,134 @@ impl Cx<'_> {
     /// `UiOutput` at the commit.
     pub fn request(&mut self, request: OutputRequest) {
         self.push_or_flag(Op::Request(request));
+    }
+
+    // --- input --------------------------------------------------------------------------
+
+    /// The phase of the input event being handled ([`Phase::Direct`] for other events).
+    #[must_use]
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+
+    /// The user of the input event being handled.
+    #[must_use]
+    pub fn user(&self) -> UserId {
+        self.user
+    }
+
+    /// Stops the event here: no later phase or ancestor gets it, and the runtime's default
+    /// action (scrolling, focus traversal) does not run. Discarded if the handler fails.
+    pub fn stop_propagation(&mut self) {
+        self.stage.stopped = true;
+    }
+
+    /// Whether the node has the event's user's focus.
+    #[must_use]
+    pub fn is_focused(&self) -> bool {
+        self.focused == Some(self.node)
+    }
+
+    /// Moves the event's user's focus to `node` (`visible`: show a focus ring).
+    pub fn focus(&mut self, node: NodeId, visible: bool) {
+        let user = self.user;
+        self.push_or_flag(Op::Focus {
+            node: Some(node),
+            user,
+            visible,
+        });
+    }
+
+    /// Clears the event's user's focus.
+    pub fn blur(&mut self) {
+        let user = self.user;
+        self.push_or_flag(Op::Focus {
+            node: None,
+            user,
+            visible: false,
+        });
+    }
+
+    /// Routes the user's pointer events to this node until released, wherever the pointer is
+    /// (a press captures implicitly until the release).
+    pub fn capture_pointer(&mut self) {
+        let (node, user) = (self.node, self.user);
+        self.push_or_flag(Op::Capture {
+            node: Some(node),
+            user,
+        });
+    }
+
+    /// Releases a pointer capture.
+    pub fn release_pointer(&mut self) {
+        let user = self.user;
+        self.push_or_flag(Op::Capture { node: None, user });
+    }
+
+    // --- reading the frame on screen ----------------------------------------------------
+
+    /// A node's border box in logical pixels, as displayed (the last frame's layout).
+    #[must_use]
+    pub fn rect(&self, node: NodeId) -> Option<Rect> {
+        self.nodes.rect(node)
+    }
+
+    /// A node's content box in logical pixels, as displayed.
+    #[must_use]
+    pub fn content_rect(&self, node: NodeId) -> Option<Rect> {
+        self.nodes.content_rect(node)
+    }
+
+    /// A node's interaction state.
+    #[must_use]
+    pub fn state(&self, node: NodeId) -> StateFlags {
+        self.nodes.state(node)
+    }
+
+    /// A text node's text.
+    #[must_use]
+    pub fn text(&self, node: NodeId) -> Option<&str> {
+        self.nodes.text(node)
+    }
+
+    /// The byte index nearest to `p` in a text node's displayed layout.
+    #[must_use]
+    pub fn text_hit(&self, node: NodeId, p: Vec2) -> Option<usize> {
+        self.nodes.text_hit(node, p)
+    }
+
+    /// A scroll container's offset.
+    #[must_use]
+    pub fn scroll(&self, node: NodeId) -> [f64; 2] {
+        self.nodes.scroll(node)
+    }
+
+    /// A scroll container's content extent and viewport size.
+    #[must_use]
+    pub fn scroll_extent(&self, node: NodeId) -> Option<(Size, Size)> {
+        self.nodes.scroll_extent(node)
+    }
+
+    // --- staged node changes ------------------------------------------------------------
+
+    /// Sets a text node's text.
+    pub fn set_text(&mut self, node: NodeId, text: impl Into<String>) {
+        self.push_or_flag(Op::SetText(node, text.into()));
+    }
+
+    /// Sets or clears state flags (`:checked`, `:disabled`, …).
+    pub fn set_state(&mut self, node: NodeId, flags: StateFlags, on: bool) {
+        self.push_or_flag(Op::SetState(node, flags, on));
+    }
+
+    /// Sets the selection and caret an editable text node draws.
+    pub fn set_text_selection(&mut self, node: NodeId, selection: Option<TextSelection>) {
+        self.push_or_flag(Op::Selection(node, selection));
+    }
+
+    /// Scrolls a scroll container to an offset (clamped to its extent at layout).
+    pub fn set_scroll(&mut self, node: NodeId, offset: [f64; 2]) {
+        self.push_or_flag(Op::Scroll(node, offset));
     }
 
     /// Staging that cannot fail at the call: if the stage cannot grow, the failure is kept

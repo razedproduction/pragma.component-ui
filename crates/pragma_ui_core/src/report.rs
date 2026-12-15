@@ -317,6 +317,22 @@ pub struct FrameCounters {
     pub animated: u32,
     /// Nodes visited by the paint stage.
     pub painted: u32,
+    /// Text measurements made by layout (cache misses).
+    pub measured: u32,
+    /// Nodes whose draw lists were tessellated.
+    pub tessellated: u32,
+    /// Batches in the mesh.
+    pub batches: u32,
+    /// Vertices in the mesh.
+    pub vertices: u32,
+    /// Paragraphs shaped (shape cache misses).
+    pub shaped: u32,
+    /// Glyphs rasterized into the atlas.
+    pub glyphs_rasterized: u32,
+    /// Glyphs deferred to a later frame by the atlas budgets (DECISIONS.md #41).
+    pub glyphs_deferred: u32,
+    /// Input events dispatched to behaviors (handler runs for input).
+    pub input_dispatched: u32,
 }
 
 impl FrameCounters {
@@ -334,6 +350,14 @@ impl FrameCounters {
             self.laid_out,
             self.animated,
             self.painted,
+            self.measured,
+            self.tessellated,
+            self.batches,
+            self.vertices,
+            self.shaped,
+            self.glyphs_rasterized,
+            self.glyphs_deferred,
+            self.input_dispatched,
         ] {
             h.write_u32(v);
         }
@@ -385,6 +409,14 @@ impl UiReport {
                 laid_out: 0,
                 animated: 0,
                 painted: 0,
+                measured: 0,
+                tessellated: 0,
+                batches: 0,
+                vertices: 0,
+                shaped: 0,
+                glyphs_rasterized: 0,
+                glyphs_deferred: 0,
+                input_dispatched: 0,
             },
             warnings: Vec::new(),
             dropped: 0,

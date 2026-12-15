@@ -128,6 +128,17 @@ pub enum UiError {
         error: Box<UiError>,
     },
 
+    /// Data handed to the UI was rejected: a font that does not parse, an image whose pixels
+    /// do not match its size.
+    #[error("invalid {what}: {reason}")]
+    #[non_exhaustive]
+    InvalidData {
+        /// What was rejected.
+        what: &'static str,
+        /// Why.
+        reason: &'static str,
+    },
+
     /// A structural change that would break the tree (a node moved into its own subtree, a
     /// root given a sibling position).
     #[error("invalid tree operation: {reason}")]
@@ -165,6 +176,12 @@ impl UiError {
     #[must_use]
     pub const fn invalid_operation(reason: &'static str) -> Self {
         Self::InvalidOperation { reason }
+    }
+
+    /// [`UiError::InvalidData`].
+    #[must_use]
+    pub const fn invalid_data(what: &'static str, reason: &'static str) -> Self {
+        Self::InvalidData { what, reason }
     }
 
     /// Whether an allocation failed. The UI stays usable: the operation that needed the memory

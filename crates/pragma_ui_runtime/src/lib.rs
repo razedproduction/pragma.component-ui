@@ -29,11 +29,22 @@
 
 mod behavior;
 mod cx;
+mod immediate;
+mod input;
+mod node_api;
+mod nodes;
+mod resources;
 mod settings;
+mod stages;
 mod ui;
 
-pub use behavior::{Behavior, HandlerError, HandlerResult, UiEvent};
+pub use behavior::{
+    Behavior, ClickInput, DragInput, DragPhase, FocusInput, HandlerError, HandlerResult, Phase,
+    PointerAction, PointerInput, UiEvent, WheelInput,
+};
 pub use cx::Cx;
+pub use immediate::Im;
+pub use nodes::{NodeStore, TextSelection};
 pub use settings::UiSettings;
 pub use ui::Ui;
 

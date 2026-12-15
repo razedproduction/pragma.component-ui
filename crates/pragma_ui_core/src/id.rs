@@ -116,6 +116,30 @@ define_id!(
     NodeId
 );
 
+define_id!(
+    /// A font face added to a UI (`Ui::add_font`, `docs/architecture.md` §9).
+    ///
+    /// ```
+    /// use pragma_ui_core::id::{FontId, UiId};
+    ///
+    /// let id = FontId::from_parts(0, 1);
+    /// assert_eq!(FontId::from_bits(id.to_bits()), id);
+    /// ```
+    FontId
+);
+
+define_id!(
+    /// A decoded RGBA image added to a UI (`Ui::add_image`, `docs/architecture.md` §10).
+    ///
+    /// ```
+    /// use pragma_ui_core::id::{ImageId, UiId};
+    ///
+    /// let id = ImageId::from_parts(2, 1);
+    /// assert_eq!(id.index(), 2);
+    /// ```
+    ImageId
+);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Slot {
     generation: u32,

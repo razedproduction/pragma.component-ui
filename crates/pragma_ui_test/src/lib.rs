@@ -49,14 +49,17 @@ use core::fmt::Write as _;
 
 use pragma_ui_runtime::core::UiError;
 use pragma_ui_runtime::core::commands::{ApplyReceipt, UiCommands};
-use pragma_ui_runtime::core::geometry::Size;
+use pragma_ui_runtime::core::geometry::{Rect, Size, Vec2};
 use pragma_ui_runtime::core::hash::StableHasher;
 use pragma_ui_runtime::core::id::NodeId;
 use pragma_ui_runtime::core::input::InputEvent;
+use pragma_ui_runtime::core::input::{
+    Key, KeyEvent, Modifiers, PointerButton, PointerEvent, UserId, WheelDelta, WheelEvent,
+};
 use pragma_ui_runtime::core::output::OutputRequest;
 use pragma_ui_runtime::core::report::{UiWarning, WarningCode};
 use pragma_ui_runtime::pragma_core::jobs::{PoolConfig, ThreadPool};
-use pragma_ui_runtime::{Behavior, Ui, UiInput, UiSettings};
+use pragma_ui_runtime::{Behavior, Im, Ui, UiInput, UiSettings};
 
 /// The runtime this crate is built on.
 pub use pragma_ui_runtime;
@@ -97,6 +100,13 @@ pub enum TestError {
         count: usize,
         /// The first, formatted.
         first: String,
+    },
+    /// The node is not on screen (not laid out, hidden or despawned).
+    #[error("node {node} is not on screen")]
+    #[non_exhaustive]
+    NotOnScreen {
+        /// The node.
+        node: String,
     },
     /// No warning with this code was recorded.
     #[error("no warning {code} was recorded")]
@@ -277,11 +287,31 @@ impl UiTester {
     ///
     /// [`TestError::Ui`] if the frame fails.
     pub fn step(&mut self) -> Result<FrameSummary, TestError> {
+        self.step_impl(None::<fn(&mut Im<'_>)>)
+    }
+
+    /// Runs one frame with the queued input and an immediate-mode closure (stage 3 of the
+    /// frame, after the input was dispatched).
+    ///
+    /// # Errors
+    ///
+    /// [`TestError::Ui`] if the frame fails.
+    pub fn step_with(&mut self, f: impl FnOnce(&mut Im<'_>)) -> Result<FrameSummary, TestError> {
+        self.step_impl(Some(f))
+    }
+
+    fn step_impl(
+        &mut self,
+        f: Option<impl FnOnce(&mut Im<'_>)>,
+    ) -> Result<FrameSummary, TestError> {
         let time = self.next_time();
         let input = UiInput::new(time, self.config.viewport)
             .with_dt(self.config.dt)
             .with_events(&self.input);
-        let output = self.ui.frame(&self.pool, &input)?;
+        let output = match f {
+            Some(f) => self.ui.frame_with(&self.pool, &input, f)?,
+            None => self.ui.frame(&self.pool, &input)?,
+        };
         let summary = FrameSummary {
             frame: output.report.frame(),
             idle: output.report.is_idle(),
@@ -294,6 +324,83 @@ impl UiTester {
         self.input.clear();
         self.frames.push(summary);
         Ok(summary)
+    }
+
+    // --- scripted input -------------------------------------------------------------------
+
+    /// Queues a pointer move to `p` (logical pixels).
+    pub fn move_to(&mut self, p: Vec2) {
+        self.push_input(PointerEvent::moved(p));
+    }
+
+    /// Queues a primary-button press and release at `p`.
+    pub fn click_at(&mut self, p: Vec2) {
+        self.push_input(PointerEvent::moved(p));
+        self.push_input(PointerEvent::pressed(p, PointerButton::Primary));
+        self.push_input(PointerEvent::released(p, PointerButton::Primary));
+    }
+
+    /// Queues a click at the center of a node as displayed.
+    ///
+    /// # Errors
+    ///
+    /// [`TestError::NotOnScreen`] when the node is not displayed.
+    pub fn click(&mut self, node: NodeId) -> Result<(), TestError> {
+        let p = self.center(node)?;
+        self.click_at(p);
+        Ok(())
+    }
+
+    /// Queues a drag with the primary button from `from` to `to` in `steps` moves (one frame
+    /// sees them all).
+    pub fn drag(&mut self, from: Vec2, to: Vec2, steps: u32) {
+        self.push_input(PointerEvent::moved(from));
+        self.push_input(PointerEvent::pressed(from, PointerButton::Primary));
+        let steps = steps.max(1);
+        for i in 1..=steps {
+            #[allow(clippy::cast_precision_loss)]
+            let t = i as f32 / steps as f32;
+            self.push_input(PointerEvent::moved(from.lerp(to, t)));
+        }
+        self.push_input(PointerEvent::released(to, PointerButton::Primary));
+    }
+
+    /// Queues a key press and release.
+    pub fn key(&mut self, key: Key) {
+        self.push_input(KeyEvent::pressed(key));
+        self.push_input(KeyEvent::released(key));
+    }
+
+    /// Queues a key press with modifiers.
+    pub fn key_with(&mut self, key: Key, modifiers: Modifiers) {
+        self.push_input(KeyEvent::pressed(key).with_modifiers(modifiers));
+    }
+
+    /// Queues typed text for the primary user.
+    pub fn type_text(&mut self, text: &str) {
+        self.push_input(InputEvent::Text {
+            user: UserId::PRIMARY,
+            text: text.to_owned(),
+        });
+    }
+
+    /// Queues a wheel scroll of `lines` lines at `p` (positive: towards the end).
+    pub fn wheel(&mut self, p: Vec2, lines: f32) {
+        self.push_input(WheelEvent::new(p, WheelDelta::Lines(Vec2::new(0.0, lines))));
+    }
+
+    /// The center of a node as displayed.
+    ///
+    /// # Errors
+    ///
+    /// [`TestError::NotOnScreen`] when the node is not displayed.
+    pub fn center(&self, node: NodeId) -> Result<Vec2, TestError> {
+        self.ui
+            .rect(node)
+            .map(Rect::center)
+            .ok_or(TestError::NotOnScreen {
+                node: node.to_string(),
+            })
     }
 
     /// Runs `n` frames.

@@ -33,9 +33,17 @@ pragma_core = "1.1.0"
 thiserror = "2.0.21"
 # Transcendental functions identical on every platform (DECISIONS.md #53).
 libm = "0.2.16"
+# Text (DECISIONS.md #19, #60, #62): shaping with HarfRust (the HarfBuzz project's pure-Rust
+# port; its `read-fonts` model also gives metrics and outlines), UAX #14 line breaking and
+# UAX #29 graphemes for editing.
+harfrust = { version = "0.16.2", default-features = false, features = ["std"] }
+unicode-linebreak = "0.1.5"
+unicode-segmentation = "1.14.0"
 
 # Development only: property tests against naive oracles (CONTRIBUTING.md, module contract).
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+# Development only: the PNG encoder of the `ui_gallery` example's software rasterizer.
+png = "0.18.1"
 
 [workspace.lints.rust]
 missing_docs = "warn"
