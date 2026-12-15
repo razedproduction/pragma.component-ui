@@ -40,7 +40,7 @@ impl LayoutHost for Host<'_> {
     fn measure(&mut self, node: NodeId, available_width: Option<f32>) -> Option<Size> {
         let d = self.nodes.get_mut(node)?;
         match &d.content {
-            Content::None => None,
+            Content::None | Content::External(_) => None,
             Content::Image(id) => self.images.get(*id).map(|p| {
                 #[allow(clippy::cast_precision_loss)]
                 let s = Size::new(p.width() as f32, p.height() as f32);
@@ -489,6 +489,9 @@ impl Ui {
         match &d.content {
             Content::Image(img) => {
                 list.image(to_local(g.content), *img, Color::WHITE);
+            }
+            Content::External(t) => {
+                list.external(to_local(g.content), *t, Color::WHITE);
             }
             Content::Text(_) => {
                 let content_origin = Vec2::new(

@@ -106,6 +106,50 @@ impl Ui {
             .mark_dirty(node, DirtyFlags::LAYOUT | DirtyFlags::PAINT)
     }
 
+    /// Makes a node show an external texture — a renderer's view, a texture asset — stretched
+    /// over its content box (viewport nodes, DECISIONS.md #64). The node has no natural size:
+    /// give it one by style. `None` shows nothing.
+    ///
+    /// ```
+    /// use pragma_ui_runtime::{Ui, UiSettings};
+    /// use pragma_ui_runtime::core::texture::ExternalTexture;
+    /// use pragma_ui_runtime::core::tree::{NodeDesc, NodeKind};
+    ///
+    /// let mut ui = Ui::new(UiSettings::default())?;
+    /// let view = ui.spawn(None, NodeDesc::new(NodeKind::Element))?;
+    /// ui.set_external_texture(view, Some(ExternalTexture(1)))?;
+    /// assert_eq!(ui.external_texture(view), Some(ExternalTexture(1)));
+    /// # Ok::<(), pragma_ui_runtime::core::UiError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`UiError::StaleId`] for a node not in the tree.
+    pub fn set_external_texture(
+        &mut self,
+        node: NodeId,
+        texture: Option<crate::core::texture::ExternalTexture>,
+    ) -> Result<(), UiError> {
+        let d = self.data_mut(node)?;
+        let content = texture.map_or(Content::None, Content::External);
+        if d.content == content {
+            return Ok(());
+        }
+        d.content = content;
+        d.measure.clear();
+        self.tree
+            .mark_dirty(node, DirtyFlags::LAYOUT | DirtyFlags::PAINT)
+    }
+
+    /// The external texture a node shows.
+    #[must_use]
+    pub fn external_texture(&self, node: NodeId) -> Option<crate::core::texture::ExternalTexture> {
+        match self.nodes.get(node)?.content {
+            Content::External(t) => Some(t),
+            _ => None,
+        }
+    }
+
     /// Sets the selection and caret an editable text node draws (`None`: neither).
     ///
     /// # Errors

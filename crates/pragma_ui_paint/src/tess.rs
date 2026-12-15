@@ -156,7 +156,13 @@ pub fn tessellate(list: &DrawList, tolerance: f32, out: &mut NodeMesh) {
                 image,
                 uv,
                 tint,
-            } => image_quad(out, *rect, *uv, *image, *tint),
+            } => image_quad(out, *rect, *uv, TextureRef::Image(*image), *tint),
+            DrawCmd::External {
+                rect,
+                texture,
+                uv,
+                tint,
+            } => image_quad(out, *rect, *uv, TextureRef::External(*texture), *tint),
             DrawCmd::NineSlice {
                 rect,
                 image,
@@ -471,12 +477,12 @@ fn textured_quad(out: &mut NodeMesh, r: Rect, uv: Rect, color: [u8; 4], kind: u8
     out.quad(a, b, c, d);
 }
 
-fn image_quad(out: &mut NodeMesh, rect: Rect, uv: Rect, image: ImageId, tint: Color) {
+fn image_quad(out: &mut NodeMesh, rect: Rect, uv: Rect, texture: TextureRef, tint: Color) {
     let Some(rect) = sane(rect) else { return };
     if tint.a == 0 {
         return;
     }
-    out.begin(TextureRef::Image(image), BatchKind::Image);
+    out.begin(texture, BatchKind::Image);
     textured_quad(
         out,
         rect,

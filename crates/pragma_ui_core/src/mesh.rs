@@ -18,6 +18,7 @@ use core::ops::Range;
 use crate::geometry::{Rect, Vec2};
 use crate::hash::StableHasher;
 use crate::id::{ImageId, UiId};
+use crate::texture::ExternalTexture;
 
 /// The version of the [`UiMesh`] format.
 pub const UI_MESH_VERSION: u32 = 1;
@@ -197,6 +198,10 @@ pub enum TextureRef {
     Atlas(u32),
     /// An image added to the UI.
     Image(ImageId),
+    /// A texture the UI does not own — a renderer's render target or asset, named by an
+    /// opaque handle the engine chose; the renderer bridge maps it to the renderer's texture
+    /// (viewport nodes, DECISIONS.md #64).
+    External(ExternalTexture),
 }
 
 impl TextureRef {
@@ -210,6 +215,10 @@ impl TextureRef {
             Self::Image(id) => {
                 h.write_u8(2);
                 h.write_u64(id.to_bits());
+            }
+            Self::External(t) => {
+                h.write_u8(3);
+                h.write_u64(t.0);
             }
         }
     }

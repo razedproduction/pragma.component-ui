@@ -330,6 +330,23 @@ impl ImageStore {
     }
 }
 
+/// A texture the UI shows but does not own: a renderer's render target, a texture asset, a
+/// page of another UI — a scene view inside an editor panel (viewport nodes, DECISIONS.md #64).
+///
+/// The handle is opaque and chosen by the engine; the UI only carries it into
+/// [`TextureRef::External`](crate::mesh::TextureRef::External) batches. The renderer bridge maps
+/// it to the renderer's texture (`UiBridge::set_external`); a handle it does not know is
+/// skipped. There are no pixels on the CPU side, so the UI never uploads or measures it.
+///
+/// ```
+/// use pragma_ui_core::texture::ExternalTexture;
+///
+/// let scene_view = ExternalTexture(7);
+/// assert_eq!(scene_view.0, 7);
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ExternalTexture(pub u64);
+
 /// The textures of a frame's output, borrowed from the UI.
 ///
 /// ```
