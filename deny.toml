@@ -23,6 +23,8 @@ allow = [
     "ISC",
     "Zlib",
     "Unicode-3.0",
+    # The bundled Noto Sans font of `pragma_ui_text` (feature `bundled-font`, DECISIONS.md #60).
+    "OFL-1.1",
 ]
 confidence-threshold = 0.9
 
@@ -40,7 +42,7 @@ deny = [
     { crate = "libz-sys", reason = "vendored C; use miniz_oxide" },
     { crate = "tracy-client-sys", reason = "C++; use puffin" },
     { crate = "freetype-sys", reason = "C; fonts are parsed and rasterized in pure Rust (DECISIONS.md #19)" },
-    { crate = "harfbuzz-sys", reason = "C++; shaping uses rustybuzz (DECISIONS.md #19)" },
+    { crate = "harfbuzz-sys", reason = "C++; shaping uses HarfRust (DECISIONS.md #62)" },
     { crate = "servo-fontconfig-sys", reason = "C; system fonts are found by the engine (DECISIONS.md #19)" },
     { crate = "yeslogic-fontconfig-sys", reason = "C; system fonts are found by the engine (DECISIONS.md #19)" },
     { crate = "imgui-sys", reason = "C++; the immediate facade is this component's own (DECISIONS.md #9)" },

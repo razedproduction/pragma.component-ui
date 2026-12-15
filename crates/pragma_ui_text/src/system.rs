@@ -223,8 +223,7 @@ impl TextSystem {
         let Some(entry) = self.fonts.entry(font) else {
             return result;
         };
-        let data = std::sync::Arc::clone(&entry.data);
-        let index = entry.index;
+        let font_data = entry.font.clone();
         let px_size = layout.font_size() * scale;
         if !(px_size.is_finite() && px_size > 0.0) {
             return result;
@@ -238,7 +237,6 @@ impl TextSystem {
             s
         });
         let _ = page_size;
-        let mut face = None;
         self.quads.clear();
         let mut current_page = None;
         for g in layout.glyphs() {
@@ -255,9 +253,12 @@ impl TextSystem {
                 subpixel: sub,
             };
             let lookup = self.atlas.get(key, || {
-                let f = face.get_or_insert_with(|| rustybuzz::Face::from_slice(&data, index));
-                let f = f.as_ref()?;
-                rasterize(f, g.glyph, px_size, f32::from(sub) / f32::from(SUBPIXELS))
+                rasterize(
+                    &font_data,
+                    g.glyph,
+                    px_size,
+                    f32::from(sub) / f32::from(SUBPIXELS),
+                )
             });
             let ag = match lookup {
                 Lookup::Ready(ag) => ag,

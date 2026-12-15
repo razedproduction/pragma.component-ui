@@ -1,4 +1,4 @@
-//! Shaping with `rustybuzz` and the shape cache (`docs/architecture.md` §9).
+//! Shaping with HarfRust and the shape cache (`docs/architecture.md` §9).
 
 use std::sync::Arc;
 
@@ -117,26 +117,27 @@ fn shape_uncached(fonts: &FontStore, font: FontId, size: f32, text: &str) -> Sha
     let Some(entry) = fonts.entry(font) else {
         return run;
     };
-    let Some(face) = rustybuzz::Face::from_slice(&entry.data, entry.index) else {
-        return run;
-    };
     if text.is_empty() {
         return run;
     }
     let scale = size / entry.metrics.units_per_em;
-    let mut buffer = rustybuzz::UnicodeBuffer::new();
+    let shaper = harfrust::ShaperFont::new(&entry.font);
+    let mut buffer = harfrust::Buffer::new();
     buffer.push_str(text);
     // Bidi reordering arrives with roadmap M3; the editor slice shapes left to right.
-    buffer.set_direction(rustybuzz::Direction::LeftToRight);
+    buffer.set_direction(harfrust::Direction::LeftToRight);
     buffer.guess_segment_properties();
-    let glyphs = rustybuzz::shape(&face, &[], buffer);
-    let infos = glyphs.glyph_infos();
-    let positions = glyphs.glyph_positions();
+    if harfrust::shape(&shaper, &mut buffer, harfrust::ShapeOptions::new()).is_err() {
+        // A malformed font: nothing is drawn, and the text measures empty (DECISIONS.md #30).
+        return run;
+    }
+    let infos = buffer.glyph_infos();
+    let positions = buffer.glyph_positions();
     if run.glyphs.try_reserve(infos.len()).is_err() {
         return run;
     }
     for (info, pos) in infos.iter().zip(positions) {
-        // `ttf-parser` glyph ids are 16-bit; the shaper's u32 holds one.
+        // Glyph ids of `glyf`/`CFF` fonts are 16-bit; larger ones (custom glyphs) map to .notdef.
         let glyph = u16::try_from(info.glyph_id).unwrap_or(0);
         #[allow(clippy::cast_precision_loss)]
         let g = ShapedGlyph {

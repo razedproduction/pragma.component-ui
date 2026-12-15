@@ -5,7 +5,7 @@
 //! | Item | What |
 //! |---|---|
 //! | [`FontStore`] | fonts from bytes (TrueType, OpenType, collections), checked once on add |
-//! | [`Shaper`] | shaping with `rustybuzz` (kerning, ligatures, marks), cached under a budget |
+//! | [`Shaper`] | shaping with HarfRust (kerning, ligatures, marks), cached under a budget |
 //! | [`layout_text`], [`TextLayout`] | UAX #14 line breaking, alignment, line height, max lines, truncation with `…`, measurement, carets and hit testing |
 //! | [`raster`] | the coverage rasterizer: exact area coverage of flattened outlines, 4 subpixel positions |
 //! | [`GlyphAtlas`] | `R8` pages, skyline packing, LRU page recycling under a budget, per-frame rasterization budget |

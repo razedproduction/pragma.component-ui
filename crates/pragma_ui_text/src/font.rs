@@ -1,7 +1,5 @@
 //! Fonts from bytes (`docs/architecture.md` §9, DECISIONS.md #19).
 
-use std::sync::Arc;
-
 use pragma_ui_core::id::{FontId, IdAllocator, UiId};
 
 use crate::TextError;
@@ -24,17 +22,26 @@ pub struct FontMetrics {
     pub line_gap: f32,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct FontEntry {
     pub(crate) id: FontId,
-    pub(crate) data: Arc<[u8]>,
-    pub(crate) index: u32,
+    /// The parsed font (shared, cheap to clone).
+    pub(crate) font: harfrust::Font,
     pub(crate) metrics: FontMetrics,
 }
 
+impl core::fmt::Debug for FontEntry {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("FontEntry")
+            .field("id", &self.id)
+            .field("metrics", &self.metrics)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The fonts of a UI, added as bytes by the engine (TrueType, OpenType, collections). Parsing
-/// is checked once on add; the shaper and rasterizer parse table directories again per use,
-/// which `ttf-parser` does without allocating.
+/// happens once on add (`read-fonts`, under HarfRust); shaping and outlines use the parsed
+/// font.
 ///
 /// ```
 /// use pragma_ui_text::FontStore;
@@ -74,28 +81,29 @@ impl FontStore {
                 limit: MAX_FONT_BYTES,
             });
         }
-        let data: Arc<[u8]> = Arc::from(bytes);
-        let metrics = {
-            let face = rustybuzz::Face::from_slice(&data, index).ok_or(TextError::InvalidFont {
-                reason: "not a TrueType or OpenType face",
-            })?;
-            let upem = u16::try_from(face.units_per_em()).unwrap_or(0);
-            if upem == 0 {
-                return Err(TextError::InvalidFont {
-                    reason: "zero units per em",
-                });
-            }
-            if face.number_of_glyphs() == 0 {
-                return Err(TextError::InvalidFont {
-                    reason: "no glyphs",
-                });
-            }
-            FontMetrics {
-                units_per_em: f32::from(upem),
-                ascender: f32::from(face.ascender()),
-                descender: f32::from(face.descender()),
-                line_gap: f32::from(face.line_gap()),
-            }
+        let font = harfrust::Font::new(bytes, index).ok_or(TextError::InvalidFont {
+            reason: "not a TrueType or OpenType face",
+        })?;
+        let upem = font.units_per_em();
+        if upem == 0 {
+            return Err(TextError::InvalidFont {
+                reason: "zero units per em",
+            });
+        }
+        if font.num_glyphs() == 0 {
+            return Err(TextError::InvalidFont {
+                reason: "no glyphs",
+            });
+        }
+        let line = font.metrics().h_line().unwrap_or_default();
+        // Font units: well within `f32`.
+        #[allow(clippy::cast_possible_truncation)]
+        let units = |v: f64| v as f32;
+        let metrics = FontMetrics {
+            units_per_em: f32::from(upem),
+            ascender: units(line.ascender.to_f64()),
+            descender: units(line.descender.to_f64()),
+            line_gap: units(line.line_gap.to_f64()),
         };
         self.fonts
             .try_reserve(1)
@@ -109,12 +117,7 @@ impl FontStore {
             self.fonts.resize(slot.saturating_add(1), None);
         }
         if let Some(s) = self.fonts.get_mut(slot) {
-            *s = Some(FontEntry {
-                id,
-                data,
-                index,
-                metrics,
-            });
+            *s = Some(FontEntry { id, font, metrics });
         }
         if self.default.is_none() {
             self.default = Some(id);
@@ -183,8 +186,7 @@ impl FontStore {
     #[must_use]
     pub fn has_char(&self, id: FontId, c: char) -> bool {
         self.entry(id)
-            .and_then(|e| rustybuzz::Face::from_slice(&e.data, e.index))
-            .and_then(|f| f.glyph_index(c))
+            .and_then(|e| e.font.charmap().map_unicode(c))
             .is_some()
     }
 }

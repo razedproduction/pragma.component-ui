@@ -7,7 +7,8 @@
 //! coverage). The result equals the analytic coverage of the flattened outline, which the tests
 //! check against the polygon's area.
 
-use rustybuzz::ttf_parser::{GlyphId, OutlineBuilder};
+use harfrust::GlyphId;
+use harfrust::font::glyph::outline::{DrawMemory, DrawOptions, PathSink};
 
 /// The largest glyph bitmap side in pixels: bigger glyphs (huge sizes, hostile outlines) are not
 /// rasterized and draw nothing (MSDF text serves large sizes in roadmap M3).
@@ -67,7 +68,7 @@ fn dist(a: (f32, f32), b: (f32, f32)) -> f32 {
     libm::sqrtf((a.0 - b.0) * (a.0 - b.0) + (a.1 - b.1) * (a.1 - b.1))
 }
 
-impl OutlineBuilder for Flattener {
+impl PathSink for Flattener {
     fn move_to(&mut self, x: f32, y: f32) {
         let p = self.pt(x, y);
         self.start = p;
@@ -123,17 +124,12 @@ impl OutlineBuilder for Flattener {
     }
 }
 
-/// Rasterizes glyph `glyph` of `face` at `size` pixels per em, with the pen at horizontal
+/// Rasterizes glyph `glyph` of `font` at `size` pixels per em, with the pen at horizontal
 /// subpixel offset `dx` (`0..1`). `None` for an empty glyph (a space) or one larger than
 /// [`MAX_GLYPH_SIDE`].
 #[must_use]
-pub fn rasterize(
-    face: &rustybuzz::Face<'_>,
-    glyph: u16,
-    size: f32,
-    dx: f32,
-) -> Option<GlyphBitmap> {
-    let upem = f32::from(u16::try_from(face.units_per_em()).unwrap_or(0));
+pub fn rasterize(font: &harfrust::Font, glyph: u16, size: f32, dx: f32) -> Option<GlyphBitmap> {
+    let upem = f32::from(font.units_per_em());
     if !(size.is_finite() && size > 0.0) || upem <= 0.0 {
         return None;
     }
@@ -149,7 +145,11 @@ pub fn rasterize(
         last: (0.0, 0.0),
         tolerance: 0.1,
     };
-    face.outline_glyph(GlyphId(glyph), &mut f)?;
+    let outline = font.outline_glyphs().get(GlyphId::new(u32::from(glyph)))?;
+    // Unhinted, in font units: the flattener scales.
+    outline
+        .draw(&DrawOptions::new(), DrawMemory::Scratch, &mut f)
+        .ok()?;
     rasterize_lines(&f.lines)
 }
 
@@ -272,12 +272,6 @@ fn deposit(acc: &mut [f32], line: usize, stride: usize, xm: f32, d: f32) {
     if let Some(c) = acc.get_mut(line + xi + 1) {
         *c += d * frac;
     }
-}
-
-/// The glyph id for a character, if the face has one.
-#[must_use]
-pub fn glyph_for(face: &rustybuzz::Face<'_>, c: char) -> Option<u16> {
-    face.glyph_index(c).map(|g| g.0)
 }
 
 #[cfg(test)]
