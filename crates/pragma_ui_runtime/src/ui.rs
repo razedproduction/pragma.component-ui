@@ -6,22 +6,29 @@ use core::panic::{AssertUnwindSafe, Location};
 use std::collections::VecDeque;
 use std::panic::catch_unwind;
 
-use crate::behavior::{Behavior, UiEvent};
+use crate::behavior::{Behavior, FocusInput, Phase, UiEvent};
 use crate::core::UiError;
 use crate::core::commands::{ApplyReceipt, Message, UiCommands};
 use crate::core::geometry::{Edges, Size};
 use crate::core::id::{NodeId, UiId};
+use crate::core::input::UserId;
 use crate::core::key::NodeKey;
 use crate::core::mesh::UiMesh;
+use crate::core::output::CursorIcon;
 use crate::core::output::{Consumed, OutputRequest, UiOutput};
 use crate::core::report::{SourceLocation, UiReport, UiWarning, WarningKind};
+use crate::core::texture::{ImageStore, UiTextures};
 use crate::core::tree::{DirtyFlags, NodeDesc, NodeTree};
 use crate::cx::{Cx, Op, Stage};
+use crate::input::UserState;
+use crate::layout::Layout;
+use crate::nodes::NodeStore;
 use crate::pragma_core::jobs::ThreadPool;
+use crate::text::TextSystem;
 use crate::{UiInput, UiSettings};
 
 /// A behavior attached to a node.
-struct Entry {
+pub(crate) struct Entry {
     /// `None` while it runs (it is moved out, DECISIONS.md #39).
     behavior: Option<Box<dyn Behavior>>,
     name: &'static str,
@@ -32,10 +39,10 @@ struct Entry {
 
 /// The behaviors of the node in one slot.
 #[derive(Default)]
-struct BehaviorList {
+pub(crate) struct BehaviorList {
     /// The node they belong to; checked so a reused slot never sees a previous node's list.
-    node: Option<NodeId>,
-    entries: Vec<Entry>,
+    pub(crate) node: Option<NodeId>,
+    pub(crate) entries: Vec<Entry>,
 }
 
 /// Which behaviors of a node an event is for.
@@ -47,6 +54,7 @@ enum Target {
 
 /// What a queued event carries.
 enum Payload {
+    Focus(FocusInput),
     Attached,
     Message(Message),
 }
@@ -100,28 +108,53 @@ struct Pending {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct Ui {
-    settings: UiSettings,
-    tree: NodeTree,
-    behaviors: Vec<BehaviorList>,
-    stage: Stage,
+    pub(crate) settings: UiSettings,
+    pub(crate) tree: NodeTree,
+    pub(crate) behaviors: Vec<BehaviorList>,
+    pub(crate) stage: Stage,
     events: VecDeque<Pending>,
-    frame_now: Vec<(NodeId, u32)>,
-    frame_next: Vec<(NodeId, u32)>,
-    submitted: Vec<UiCommands>,
-    removed: Vec<NodeId>,
-    mesh: UiMesh,
-    requests: Vec<OutputRequest>,
-    report: UiReport,
+    pub(crate) frame_now: Vec<(NodeId, u32)>,
+    pub(crate) frame_next: Vec<(NodeId, u32)>,
+    pub(crate) submitted: Vec<UiCommands>,
+    pub(crate) removed: Vec<NodeId>,
+    pub(crate) mesh: UiMesh,
+    pub(crate) requests: Vec<OutputRequest>,
+    pub(crate) report: UiReport,
     /// Warnings raised between frames (by the owner's calls), reported with the next frame.
-    carried: Vec<UiWarning>,
-    in_frame: bool,
-    consumed: Consumed,
-    frame: u64,
-    time: f64,
-    dt: f32,
-    viewport: Size,
-    scale_factor: f32,
-    safe_area: Edges<f32>,
+    pub(crate) carried: Vec<UiWarning>,
+    pub(crate) in_frame: bool,
+    pub(crate) consumed: Consumed,
+    pub(crate) frame: u64,
+    pub(crate) time: f64,
+    pub(crate) dt: f32,
+    pub(crate) viewport: Size,
+    pub(crate) scale_factor: f32,
+    pub(crate) safe_area: Edges<f32>,
+    // Layout, text and paint (editor slices U2, U3).
+    pub(crate) nodes: NodeStore,
+    pub(crate) text: TextSystem,
+    pub(crate) images: ImageStore,
+    pub(crate) layout: Layout,
+    /// Physical pixels per logical pixel: the scale factor times the scale mode.
+    pub(crate) scale: f32,
+    pub(crate) layout_all: bool,
+    pub(crate) geometry_dirty: bool,
+    pub(crate) paint_all: bool,
+    pub(crate) any_repaint: bool,
+    pub(crate) assemble_needed: bool,
+    pub(crate) assembly: u64,
+    pub(crate) scratch: Vec<NodeId>,
+    pub(crate) path: Vec<NodeId>,
+    pub(crate) geo_stack: Vec<crate::stages::GeoItem>,
+    pub(crate) paint_stack: Vec<(NodeId, bool)>,
+    pub(crate) hit_list: Vec<NodeId>,
+    pub(crate) removed_bounds: Vec<crate::core::mesh::ClipRect>,
+    // Input and focus (U4).
+    pub(crate) users: Vec<UserState>,
+    pub(crate) cursor: CursorIcon,
+    // The immediate facade (U4).
+    pub(crate) im: crate::immediate::ImState,
+    pub(crate) resources: crate::resources::Resources,
 }
 
 impl fmt::Debug for Ui {
@@ -167,6 +200,9 @@ impl Ui {
     /// None yet; the signature leaves room for settings validation and initial allocations
     /// (`UiError::OutOfMemory`).
     pub fn new(settings: UiSettings) -> Result<Self, UiError> {
+        let settings_text = settings.text;
+        #[cfg(feature = "bundled-font")]
+        let bundled_font = settings.bundled_font;
         Ok(Self {
             tree: NodeTree::new(settings.limits),
             settings,
@@ -189,6 +225,35 @@ impl Ui {
             viewport: Size::ZERO,
             scale_factor: 1.0,
             safe_area: Edges::all(0.0),
+            nodes: NodeStore::default(),
+            text: {
+                #[allow(unused_mut)]
+                let mut text = TextSystem::new(settings_text);
+                #[cfg(feature = "bundled-font")]
+                if bundled_font {
+                    text.add_font(crate::text::bundled::NOTO_SANS.to_vec())?;
+                }
+                text
+            },
+            images: ImageStore::new(),
+            layout: Layout::new(),
+            scale: 1.0,
+            layout_all: true,
+            geometry_dirty: true,
+            paint_all: false,
+            any_repaint: false,
+            assemble_needed: true,
+            assembly: 0,
+            scratch: Vec::new(),
+            path: Vec::new(),
+            geo_stack: Vec::new(),
+            paint_stack: Vec::new(),
+            hit_list: Vec::new(),
+            removed_bounds: Vec::new(),
+            users: Vec::new(),
+            cursor: CursorIcon::Default,
+            im: crate::immediate::ImState::default(),
+            resources: crate::resources::Resources::default(),
         })
     }
 
@@ -417,6 +482,14 @@ impl Ui {
         self.events.push_back(pending);
     }
 
+    pub(crate) fn queue_focus(&mut self, node: NodeId, focus: FocusInput) {
+        self.queue(Pending {
+            node,
+            target: Target::All,
+            payload: Payload::Focus(focus),
+        });
+    }
+
     /// The behaviors of a node: their names and whether each is quarantined, in attach order.
     pub fn behaviors(&self, node: NodeId) -> impl Iterator<Item = (&'static str, bool)> + '_ {
         self.list(node)
@@ -492,14 +565,9 @@ impl Ui {
     /// Marks every node for repainting, so the next frame's mesh is complete and fully damaged
     /// (DECISIONS.md #52): after the renderer lost its device, or when attached to a new one.
     pub fn invalidate_output(&mut self) {
-        let mut slots = core::mem::take(&mut self.removed);
-        slots.clear();
-        slots.extend(self.tree.iter());
-        for &node in &slots {
-            let _ = self.tree.mark_dirty(node, DirtyFlags::PAINT);
-        }
-        slots.clear();
-        self.removed = slots;
+        self.paint_all = true;
+        self.text.mark_all_dirty();
+        self.images.mark_all_dirty();
     }
 
     // ---------------------------------------------------------------------------------------
@@ -521,8 +589,31 @@ impl Ui {
         pool: &ThreadPool,
         input: &UiInput<'_>,
     ) -> Result<UiOutput<'_>, UiError> {
-        // The stages that use the pool arrive with layout, text and paint (roadmap M2, M3).
-        let _ = pool;
+        self.frame_impl(pool, input, None::<fn(&mut crate::Im<'_>)>)
+    }
+
+    /// Runs one frame with an immediate-mode closure (`docs/architecture.md` §6, DECISIONS.md
+    /// #17): `f` runs in stage 3, after this frame's input was dispatched, so a button clicked in
+    /// this frame's input reports `clicked()` and its effects show in this frame's mesh.
+    ///
+    /// # Errors
+    ///
+    /// As [`frame`](Self::frame).
+    pub fn frame_with(
+        &mut self,
+        pool: &ThreadPool,
+        input: &UiInput<'_>,
+        f: impl FnOnce(&mut crate::Im<'_>),
+    ) -> Result<UiOutput<'_>, UiError> {
+        self.frame_impl(pool, input, Some(f))
+    }
+
+    fn frame_impl(
+        &mut self,
+        pool: &ThreadPool,
+        input: &UiInput<'_>,
+        immediate: Option<impl FnOnce(&mut crate::Im<'_>)>,
+    ) -> Result<UiOutput<'_>, UiError> {
         self.frame = self.frame.saturating_add(1);
         let (input, fixed) = input.sanitized();
         self.report.begin_frame(self.frame, input.time);
@@ -534,6 +625,8 @@ impl Ui {
         }
         self.requests.clear();
         self.mesh.clear_damage();
+        self.text.begin_frame(self.frame);
+        self.images.clear_frame();
         self.consumed = Consumed::NONE;
         if !fixed.is_empty() {
             self.warn(UiWarning::new(WarningKind::InputSanitized {
@@ -542,8 +635,16 @@ impl Ui {
         }
         self.time = input.time;
         self.dt = input.dt;
+        let scale = self.settings.scale_mode.scale(input.scale_factor);
+        if input.viewport != self.viewport || scale.to_bits() != self.scale.to_bits() {
+            self.layout_all = true;
+            if scale.to_bits() != self.scale.to_bits() {
+                self.paint_all = true;
+            }
+        }
         self.viewport = input.viewport;
         self.scale_factor = input.scale_factor;
+        self.scale = scale;
         self.safe_area = input.safe_area;
 
         let idle = self.report.warnings().is_empty()
@@ -551,36 +652,60 @@ impl Ui {
             && self.events.is_empty()
             && self.frame_next.is_empty()
             && input.events.is_empty()
-            && !self.tree.has_dirty();
+            && immediate.is_none()
+            && !self.tree.has_dirty()
+            && !self.layout_all
+            && !self.geometry_dirty
+            && !self.paint_all
+            && !self.any_repaint
+            && self.removed_bounds.is_empty();
 
         if !idle {
             // 1. Commands, in the order they were handed over (DECISIONS.md #38).
             self.stage_commands();
-            // 2. Input and events: queued events, then frame requests. Input dispatch (hit
-            //    testing, focus) arrives with roadmap M4; until then input is only counted.
+            // 2. Input against the frame on screen (DECISIONS.md #14), then queued events and
+            //    frame requests.
             self.report.counters_mut().input_events =
                 u32::try_from(input.events.len()).unwrap_or(u32::MAX);
+            self.dispatch_input(input.events);
             self.stage_events();
-            // 3. React: signals, memos and effects arrive after the immediate facade
-            //    (DECISIONS.md #56); the facade's closures will run here.
-            // 4–7. Dirty-only visits; the work of each stage arrives with its milestone.
+            // 3. React: the immediate facade's closure (signals and effects join after it,
+            //    DECISIONS.md #56).
+            if let Some(f) = immediate {
+                self.run_immediate(f);
+                // Focus changes made by the closure deliver their events now.
+                self.stage_events();
+            }
+            // 4. Style, 5. layout, 6. animate (nothing yet), 7. paint.
+            let styled = self.stage_style();
+            let laid_out = self.stage_layout();
+            let animated = count(self.tree.visit_dirty(DirtyFlags::ANIMATE, |_| {}));
+            let painted = self.stage_paint(pool);
+            let text = self.text.atlas_counters();
+            let shaped = self.text.take_shaped();
             let counters = self.report.counters_mut();
-            counters.styled = count(self.tree.visit_dirty(DirtyFlags::STYLE, |_| {}));
-            counters.laid_out = count(self.tree.visit_dirty(DirtyFlags::LAYOUT, |_| {}));
-            counters.animated = count(self.tree.visit_dirty(DirtyFlags::ANIMATE, |_| {}));
-            counters.painted = count(self.tree.visit_dirty(DirtyFlags::PAINT, |_| {}));
+            counters.styled = styled;
+            counters.laid_out = laid_out;
+            counters.animated = animated;
+            counters.painted = painted;
+            counters.shaped = shaped;
+            counters.glyphs_rasterized = text.rasterized;
+            counters.glyphs_deferred = text.deferred;
             self.tree.compact_dirty();
         }
         // 8. Output.
         self.in_frame = false;
         self.report.set_idle(idle);
         self.report.counters_mut().nodes = u32::try_from(self.tree.len()).unwrap_or(u32::MAX);
-        Ok(UiOutput::new(
-            &self.mesh,
-            self.consumed,
-            &self.requests,
-            &self.report,
-        ))
+        let textures = UiTextures::new(
+            self.text.atlas_pages(),
+            self.images.entries(),
+            self.images.removed(),
+        );
+        Ok(
+            UiOutput::new(&self.mesh, self.consumed, &self.requests, &self.report)
+                .with_textures(textures),
+        )
     }
 
     fn warn(&mut self, warning: UiWarning) {
@@ -667,6 +792,18 @@ impl Ui {
                 }
             }
             (Target::All, Payload::Attached) => {}
+            (_, Payload::Focus(focus)) => {
+                let n = self.list(node).map_or(0, |l| l.entries.len());
+                for index in 0..u32::try_from(n).unwrap_or(u32::MAX) {
+                    self.run_with(
+                        node,
+                        index,
+                        &UiEvent::Focus(*focus),
+                        Phase::Target,
+                        focus.user,
+                    );
+                }
+            }
         }
         if let Payload::Message(message) = payload
             && let Some(panic) = drop_caught(message)
@@ -696,14 +833,26 @@ impl Ui {
     /// Runs one behavior's handler as a transaction (DECISIONS.md #39) with panic containment
     /// (DECISIONS.md #30).
     fn run(&mut self, node: NodeId, index: u32, event: &UiEvent<'_>) {
+        self.run_with(node, index, event, Phase::Direct, UserId::PRIMARY);
+    }
+
+    /// Runs a handler for an event in a phase; returns whether it stopped propagation.
+    pub(crate) fn run_with(
+        &mut self,
+        node: NodeId,
+        index: u32,
+        event: &UiEvent<'_>,
+        phase: Phase,
+        user: UserId,
+    ) -> bool {
         let Some(entry) = self.entry_mut(node, index) else {
-            return;
+            return false;
         };
         if entry.quarantined {
-            return;
+            return false;
         }
         let Some(mut behavior) = entry.behavior.take() else {
-            return;
+            return false;
         };
         let (name, location) = (entry.name, entry.location);
         let counters = self.report.counters_mut();
@@ -712,6 +861,11 @@ impl Ui {
         self.stage.ops.clear();
         self.stage.reserved.clear();
         self.stage.error = None;
+        self.stage.stopped = false;
+        let focused = self
+            .users
+            .get(usize::from(user.get()))
+            .and_then(|u| u.focus);
         let result = {
             let mut cx = Cx {
                 tree: &mut self.tree,
@@ -721,6 +875,10 @@ impl Ui {
                 time: self.time,
                 dt: self.dt,
                 frame: self.frame,
+                nodes: &self.nodes,
+                phase,
+                user,
+                focused,
             };
             catch_unwind(AssertUnwindSafe(|| behavior.on_event(&mut cx, event)))
         };
@@ -753,6 +911,7 @@ impl Ui {
                 })
             }
         };
+        let stopped = core::mem::take(&mut self.stage.stopped);
         if let Some(kind) = failure {
             if let Some(entry) = self.entry_mut(node, index) {
                 entry.quarantined = true;
@@ -760,7 +919,9 @@ impl Ui {
             let counters = self.report.counters_mut();
             counters.handlers_failed = counters.handlers_failed.saturating_add(1);
             self.warn_node(node, kind, Some(location));
+            return false;
         }
+        stopped
     }
 
     /// Throws away the staged changes: reserved ids are freed, staged behaviors and messages
@@ -776,6 +937,7 @@ impl Ui {
         }
         self.stage.ops = ops;
         self.stage.error = None;
+        self.stage.stopped = false;
     }
 
     /// Commits the staged changes atomically: every structural change applies inside a tree
@@ -844,6 +1006,28 @@ impl Ui {
                     }
                 }
                 Op::Request(request) => self.requests.push(request),
+                Op::SetText(target, text) => {
+                    let _ = self.set_text(target, text);
+                }
+                Op::SetState(target, flags, on) => {
+                    if self.tree.contains(target) {
+                        self.set_state_flags(target, flags, on);
+                    }
+                }
+                Op::Selection(target, selection) => {
+                    let _ = self.set_text_selection(target, selection);
+                }
+                Op::Focus {
+                    node: target,
+                    user,
+                    visible,
+                } => self.set_focus(user, target, visible),
+                Op::Capture { node: target, user } => {
+                    if let Some(u) = self.user_mut(user) {
+                        u.capture = target;
+                    }
+                }
+                Op::Scroll(target, offset) => self.apply_scroll_offset(target, offset),
             }
         }
         self.stage.ops = ops;
@@ -874,7 +1058,14 @@ impl Ui {
                     Err(UiError::stale(*node))
                 }
             }
-            Op::RequestFrame { .. } | Op::Request(_) => Ok(()),
+            Op::RequestFrame { .. }
+            | Op::Request(_)
+            | Op::SetText(..)
+            | Op::SetState(..)
+            | Op::Selection(..)
+            | Op::Focus { .. }
+            | Op::Capture { .. }
+            | Op::Scroll(..) => Ok(()),
         });
         match result {
             Ok(()) => {
@@ -898,6 +1089,35 @@ impl Ui {
             .nodes_despawned
             .saturating_add(u32::try_from(removed.len()).unwrap_or(u32::MAX));
         for &node in &removed {
+            // Node data: its painted area is damaged, its immediate key forgotten, and no user
+            // keeps hovering, pressing or focusing it.
+            if let Some(d) = self.nodes.get_mut(node) {
+                d.owner = None;
+                d.content = crate::nodes::Content::None;
+                d.text_layout = None;
+                d.rules = None;
+                if !d.bounds.is_empty() && self.removed_bounds.try_reserve(1).is_ok() {
+                    self.removed_bounds.push(d.bounds);
+                }
+                if let Some(key) = d.im_key.take() {
+                    self.im.forget(key, node);
+                }
+            }
+            for u in &mut self.users {
+                if u.hover == Some(node) {
+                    u.hover = None;
+                }
+                if u.capture == Some(node) {
+                    u.capture = None;
+                }
+                if u.press.is_some_and(|p| p.node == node) {
+                    u.press = None;
+                }
+                if u.focus == Some(node) {
+                    u.focus = None;
+                    u.focus_visible = false;
+                }
+            }
             let Some(list) = self
                 .behaviors
                 .get_mut(node.index() as usize)

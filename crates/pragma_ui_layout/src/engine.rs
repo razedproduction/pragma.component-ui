@@ -45,6 +45,8 @@ pub struct NodeLayout {
     pub content_size: Size,
     /// The padding box relative to the node's own border box.
     pub padding_box: Rect,
+    /// The content box relative to the node's own border box.
+    pub content_box: Rect,
     /// `display: none` (or inside such a node): not laid out, painted or hit.
     pub hidden: bool,
     owner: Option<NodeId>,
@@ -418,8 +420,17 @@ impl Layout {
                 }
                 child = tree.next_sibling(c);
             }
+            let content_box = Rect::new(
+                Vec2::new(border.left + padding.left, border.top + padding.top),
+                Vec2::new(
+                    size.width - border.right - padding.right,
+                    size.height - border.bottom - padding.bottom,
+                ),
+            )
+            .sanitized();
             if let Some(l) = self.slot(node) {
                 l.padding_box = pad_box;
+                l.content_box = content_box;
                 l.content_size = Size::new(extent.x - pad_box.min.x, extent.y - pad_box.min.y);
                 l.rect = Rect::from_origin_size(l.rect.min, size);
                 l.hidden = false;

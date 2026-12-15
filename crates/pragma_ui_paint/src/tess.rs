@@ -95,18 +95,9 @@ impl NodeMesh {
         let over = self.over_children;
         if let Some(last) = self.batches.last_mut()
             && last.over_children == over
+            && last.texture == texture
         {
-            if texture == TextureRef::None {
-                return;
-            }
-            if last.texture == texture {
-                return;
-            }
-            if last.texture == TextureRef::None {
-                last.texture = texture;
-                last.kind = kind;
-                return;
-            }
+            return;
         }
         self.batches.push(LocalBatch {
             texture,
@@ -748,7 +739,7 @@ mod tests {
     }
 
     #[test]
-    fn solid_merges_into_text_batches_and_children_split() {
+    fn batches_split_by_texture_and_children() {
         let mut list = DrawList::new();
         list.rect(
             Rect::new(Vec2::ZERO, Vec2::splat(10.0)),
@@ -795,7 +786,9 @@ mod tests {
         assert_eq!(
             kinds,
             [
+                (TextureRef::None, false),
                 (TextureRef::Atlas(0), false),
+                (TextureRef::None, false),
                 (TextureRef::Atlas(1), false),
                 (TextureRef::None, true),
             ]

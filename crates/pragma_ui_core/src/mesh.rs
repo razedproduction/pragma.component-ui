@@ -7,11 +7,11 @@
 //! kinds (text, MSDF, materials) arrive without breaking renderers that match with a wildcard.
 //!
 //! The paint crate fills it (roadmap M2, editor slice U2). A renderer needs only indexed,
-//! textured, vertex-colored triangles with a scissor rectangle per batch: the vertex's
-//! [`kind`](UiVertex::kind) says how its texture is sampled ([`UiVertex::SOLID`] ignores it,
-//! [`UiVertex::IMAGE`] multiplies by RGBA, [`UiVertex::COVERAGE`] by the red channel of an `R8`
-//! atlas page), so solid geometry merges into the batch of the text or image around it
-//! (DECISIONS.md #59).
+//! textured, vertex-colored triangles with one texture and a scissor rectangle per batch — the
+//! renderer's UI path (renderer R2): [`TextureRef::None`] is its white texture,
+//! [`TextureRef::Atlas`] a `Coverage` page, [`TextureRef::Image`] an `Rgba8Srgb` premultiplied
+//! texture. Every vertex of a batch samples the batch's texture the same way; the vertex
+//! [`kind`](UiVertex::kind) repeats it for renderers that merge batches (DECISIONS.md #59).
 
 use core::ops::Range;
 

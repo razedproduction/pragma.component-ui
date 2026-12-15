@@ -1,7 +1,7 @@
 //! Assembly of node meshes into the frame's `UiMesh`, and the damage list.
 
 use pragma_ui_core::geometry::{Rect, Vec2};
-use pragma_ui_core::mesh::{ClipRect, MeshPartsMut, TextureRef, UiBatch, UiMesh};
+use pragma_ui_core::mesh::{ClipRect, MeshPartsMut, UiBatch, UiMesh};
 
 use crate::tess::NodeMesh;
 
@@ -90,18 +90,13 @@ impl<'a> MeshAssembler<'a> {
             self.parts.indices.extend(local.iter().map(|&i| i + base));
             let end = u32::try_from(self.parts.indices.len()).unwrap_or(u32::MAX);
             let merged = match self.parts.batches.last_mut() {
-                Some(last) if last.clip == clip && last.indices.end == start => {
-                    if b.texture == TextureRef::None || last.texture == b.texture {
-                        last.indices.end = end;
-                        true
-                    } else if last.texture == TextureRef::None {
-                        last.texture = b.texture;
-                        last.kind = b.kind;
-                        last.indices.end = end;
-                        true
-                    } else {
-                        false
-                    }
+                Some(last)
+                    if last.clip == clip
+                        && last.indices.end == start
+                        && last.texture == b.texture =>
+                {
+                    last.indices.end = end;
+                    true
                 }
                 _ => false,
             };

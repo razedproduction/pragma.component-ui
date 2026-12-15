@@ -188,6 +188,25 @@ impl BackgroundImage {
     }
 }
 
+/// A built-in vector icon drawn in a node's content box in its text color (check boxes,
+/// collapsing headers). Icon fonts and SVG are growth paths (`docs/architecture.md` §20).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Icon {
+    /// A check mark.
+    Check,
+    /// A filled triangle pointing right.
+    TriangleRight,
+    /// A filled triangle pointing down.
+    TriangleDown,
+    /// A chevron pointing right.
+    ChevronRight,
+    /// A chevron pointing down.
+    ChevronDown,
+    /// A filled circle.
+    Dot,
+}
+
 /// Whether a node takes pointer input.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -225,6 +244,8 @@ pub struct Visual {
     pub caret: Color,
     /// Whether the node takes pointer input.
     pub pointer_events: PointerEvents,
+    /// A built-in icon drawn in the content box.
+    pub icon: Option<Icon>,
 }
 
 impl Default for Visual {
@@ -247,6 +268,7 @@ impl Visual {
         selection: Color::rgba(80, 140, 255, 110),
         caret: Color::WHITE,
         pointer_events: PointerEvents::Auto,
+        icon: None,
     };
 }
 
@@ -603,6 +625,13 @@ impl Style {
         self.visual.pointer_events = p;
         self
     }
+
+    /// A built-in icon.
+    #[must_use]
+    pub const fn icon(mut self, icon: Icon) -> Self {
+        self.visual.icon = Some(icon);
+        self
+    }
 }
 
 /// Paint-only changes for a state: every `Some` field replaces the base value.
@@ -630,6 +659,8 @@ pub struct StylePatch {
     pub tint: Option<Color>,
     /// The cursor.
     pub cursor: Option<CursorIcon>,
+    /// The icon (`Some(None)` removes it).
+    pub icon: Option<Option<Icon>>,
 }
 
 impl StylePatch {
@@ -643,7 +674,15 @@ impl StylePatch {
             outline: None,
             tint: None,
             cursor: None,
+            icon: None,
         }
+    }
+
+    /// Sets the icon.
+    #[must_use]
+    pub const fn icon(mut self, icon: Option<Icon>) -> Self {
+        self.icon = Some(icon);
+        self
     }
 
     /// Sets the background.
@@ -715,6 +754,9 @@ impl StylePatch {
         }
         if let Some(c) = self.cursor {
             v.cursor = c;
+        }
+        if let Some(i) = self.icon {
+            v.icon = i;
         }
     }
 }

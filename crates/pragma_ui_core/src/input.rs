@@ -262,7 +262,9 @@ impl PointerEvent {
     }
 }
 
-/// How far a wheel or a touchpad scrolled.
+/// How far a wheel or a touchpad scrolled. Positive values scroll the content towards its end
+/// (down, right), as a scroll bar moving down does; engines whose platform reports the opposite
+/// sign (winit's `MouseScrollDelta`) negate it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum WheelDelta {

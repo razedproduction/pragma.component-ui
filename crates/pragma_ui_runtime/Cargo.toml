@@ -12,12 +12,17 @@ categories.workspace = true
 # Unpublished until the API review (DECISIONS.md #4).
 publish = false
 
+[features]
+# Noto Sans (Latin and Cyrillic, SIL OFL 1.1), added by `Ui::new` (DECISIONS.md #60).
+bundled-font = ["pragma_ui_text/bundled-font"]
+
 [dependencies]
 pragma_ui_core = { workspace = true }
 pragma_ui_style = { workspace = true }
 pragma_ui_text = { workspace = true }
 pragma_ui_layout = { workspace = true }
 pragma_ui_paint = { workspace = true }
+libm = { workspace = true }
 
 [lints]
 workspace = true
