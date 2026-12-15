@@ -6,6 +6,27 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioni
 
 ### Added
 
+- Editor slice U5 (roadmap M7 and M6, DECISIONS #64–#68): the editor shell widgets.
+  - Viewport nodes: `ExternalTexture`, `TextureRef::External`, `DrawCmd::External`,
+    `Ui::set_external_texture`; `UiBridge::set_external` maps a handle to `UiTexture::Asset` or a
+    page; the `viewport` widget with `ViewportInput`/`ViewportEvent` (texture pixels, focus, pointer
+    capture, wheel, keys, text) and its physical size.
+  - Popups in an overlay root: `menu_bar`, `menu`, `menu_item`, `menu_item_with`, `menu_check`,
+    `menu_separator`, `open_context_menu`/`context_menu`, `combo`, `close_popup`; `app_root`;
+    `ItemInput` and `Backdrop` behaviors; `row_text`.
+  - `virtual_list` (rows in view only) and `tree_view` over a `TreeModel` with lazy children and
+    `TreeState`; `scroll_list_to_end`.
+  - `Inspect` and the property grid: `PropertyTree`, `Property` (bool, int, uint, float, text, enum
+    with fields, vector, color, group, list, optional, entity; units, tooltips, hidden, read-only,
+    refused-change errors), `PropertyEdit` with `Preview`/`Commit` phases, `GridResponse`.
+  - Docking: `DockLayout`/`DockNode` as data with text save and load, `drop_tab`, `remove_tab`,
+    `normalize`; the `dock` widget with tab activation, splitter drags and tab drag and drop.
+  - Theme constants and styles for them (`row_height`, `indent`, `selected`, `splitter`,
+    `property_name_width`, `error`).
+  - The examples `editor_mock` (software rasterizer) and `editor_mock_gpu` (the renderer on WARP
+    and lavapipe): a mock editor and a scripted session; CI uploads them as `ui-e3-media`.
+  - Input scripts for every new widget (`pragma_ui_widgets/tests/editor.rs`).
+
 - Editor slice U4b (roadmap M6, DECISIONS #63): the renderer bridge `pragma_ui_renderer`.
   - `UiBridge`: a `UiOutput` to a layer of the renderer's UI path (renderer slice R2) — atlas pages
     as `Coverage` pages and images as `Rgba8Srgb` pages, created, re-created on resize, updated by

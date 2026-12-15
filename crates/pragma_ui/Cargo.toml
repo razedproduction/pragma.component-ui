@@ -36,5 +36,10 @@ name = "ui_gallery"
 path = "examples/ui_gallery/main.rs"
 required-features = ["widgets", "bundled-font"]
 
+[[example]]
+name = "editor_mock"
+path = "examples/editor_mock/main.rs"
+required-features = ["widgets", "bundled-font"]
+
 [lints]
 workspace = true

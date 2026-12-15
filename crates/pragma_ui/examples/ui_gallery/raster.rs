@@ -4,7 +4,7 @@
 //! top-left fill rule so that triangles sharing an edge never blend it twice.
 
 use pragma_ui::core::mesh::{TextureRef, UiMesh};
-use pragma_ui::core::texture::{TextureFormat, TexturePage, UiTextures};
+use pragma_ui::core::texture::{ExternalTexture, TextureFormat, TexturePage, UiTextures};
 
 /// An RGBA8 image, premultiplied.
 pub struct Canvas {
@@ -61,12 +61,23 @@ fn edge(a: [f32; 2], b: [f32; 2], p: [f32; 2]) -> f32 {
 
 /// Draws a mesh over the canvas.
 pub fn draw(canvas: &mut Canvas, mesh: &UiMesh, textures: &UiTextures<'_>) {
+    draw_with_externals(canvas, mesh, textures, &[]);
+}
+
+/// Draws a mesh over the canvas, external textures (viewport nodes) from `externals`.
+pub fn draw_with_externals(
+    canvas: &mut Canvas,
+    mesh: &UiMesh,
+    textures: &UiTextures<'_>,
+    externals: &[(ExternalTexture, &TexturePage)],
+) {
     let v = mesh.vertices();
     let idx = mesh.indices();
     for batch in mesh.batches() {
         let tex: Option<&TexturePage> = match batch.texture {
             TextureRef::Atlas(i) => textures.atlas.get(i as usize),
             TextureRef::Image(id) => textures.images.iter().find(|e| e.id == id).map(|e| &e.page),
+            TextureRef::External(t) => externals.iter().find(|e| e.0 == t).map(|e| e.1),
             _ => None,
         };
         let c = batch.clip;

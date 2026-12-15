@@ -26,5 +26,9 @@ png = { workspace = true }
 name = "ui_gallery_gpu"
 path = "examples/ui_gallery_gpu/main.rs"
 
+[[example]]
+name = "editor_mock_gpu"
+path = "examples/editor_mock_gpu/main.rs"
+
 [lints]
 workspace = true
