@@ -1,9 +1,13 @@
 # Architecture
 
-Status: **design, with the editor slice U1 implemented** (part of M1): the plain data of §2's
-core crate, the node tree (§4), commands, input and output data, reports (§18), behaviors with
-transactional handlers and panic containment, and the frame skeleton (§3); the settled API is in
-DECISIONS #58. Everything else is design; each section names the milestone that implements it
+Status: **design, with the editor slices U1–U4 implemented** (parts of M1–M5): the plain data of
+§2's core crate, the node tree (§4), commands, input and output data, reports (§18), behaviors
+with transactional handlers and panic containment, the frame (§3) with flex, stack and absolute
+layout and snapping (§8), text from font bytes to glyph quads with a bundled font (§9), draw
+lists, tessellation and `UiMesh` assembly (§10), input dispatch and sequential focus (§11, §12),
+styles through the Rust API (§7), the immediate facade (§6) and the first widgets with the dark
+theme (§14); the settled APIs are in DECISIONS #58–#61 (#60 amends §9: one bundled font, behind
+a feature). Everything else is design; each section names the milestone that implements it
 (`docs/roadmap.md`). The reasons are in `DECISIONS.md`. API sketches are illustrative: names and
 signatures are settled in the milestone that implements them and recorded there.
 
@@ -362,7 +366,7 @@ path from font bytes to positioned glyph quads, in pure Rust.
   **fallback chains** per family and script (e.g. a Latin face → a CJK face → an emoji face) are
   set by the game. No system font discovery and no bundled font in the library crates (the
   examples bundle one); with no font, text renders as placeholder boxes.
-- **Shaping** with `rustybuzz` (a pure-Rust port of HarfBuzz): ligatures, kerning, mark
+- **Shaping** with HarfRust (the HarfBuzz project's pure-Rust port, DECISIONS #62): ligatures, kerning, mark
   positioning, complex scripts (Arabic, Devanagari, Thai…), OpenType features from styles
   (`font-feature-settings: "tnum"` for tabular digits in timers).
 - **Itemization**: `unicode-bidi` for bidirectional text, script runs, font fallback by

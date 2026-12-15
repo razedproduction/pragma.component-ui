@@ -28,6 +28,10 @@ pragma_ui_widgets = { workspace = true, optional = true }
 png = { workspace = true }
 
 [[example]]
+name = "ui_sim"
+required-features = ["widgets"]
+
+[[example]]
 name = "ui_gallery"
 path = "examples/ui_gallery/main.rs"
 required-features = ["widgets", "bundled-font"]

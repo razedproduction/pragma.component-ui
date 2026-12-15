@@ -3,8 +3,11 @@
 //! A HUD and a menu built from command buffers recorded on a loader thread; a simulation that
 //! sends the HUD its values every frame; menu rows spawned and despawned by a behavior's
 //! transactions; and a faulty behavior whose panic is contained, its changes discarded, until it
-//! is retried. Every frame prints its mesh hash and report hash; `--verify` runs the same
-//! session on 1 and 4 workers and fails if any frame differs (DECISIONS.md #31).
+//! is retried; and an immediate-mode debug panel of widgets (editor slices U2–U4) driven by
+//! synthetic pointer, text and keyboard input, so that layout, text shaping and rasterization,
+//! tessellation on the pool, input dispatch and focus run every frame. Every frame prints its
+//! mesh hash and report hash; `--verify` runs the same session on 1 and 4 workers and fails if
+//! any frame differs (DECISIONS.md #31).
 //!
 //! ```text
 //! cargo run -p pragma_ui --example ui_sim             # print the frames
@@ -13,7 +16,77 @@
 
 use std::process::ExitCode;
 
+use pragma_ui::core::input::{InputEvent, Key, KeyEvent, PointerButton, PointerEvent, UserId};
 use pragma_ui::prelude::*;
+
+/// The debug panel's state, edited through the immediate facade (editor slices U2–U4).
+struct Panel {
+    paused: bool,
+    speed: f32,
+    filter: String,
+    resets: u32,
+    button: Option<NodeId>,
+    field: Option<NodeId>,
+}
+
+impl Panel {
+    fn build(&mut self, im: &mut Im<'_>, frame: u64, hp: u32) {
+        im.root(|im| {
+            im.window("Simulation / Симуляция", |im| {
+                im.label(&format!("frame {frame} · HP {hp}"));
+                im.checkbox("Paused", &mut self.paused);
+                im.slider("Speed", &mut self.speed, 0.0..=4.0);
+                self.field = Some(im.text_field(&mut self.filter).node);
+                let b = im.button("Reset");
+                if b.clicked {
+                    self.resets = self.resets.saturating_add(1);
+                    self.speed = 1.0;
+                }
+                self.button = Some(b.node);
+                // Rows come and go with the frame: keyed reconciliation every frame.
+                let rows = usize::try_from(frame % 6).unwrap_or(0);
+                im.scroll_area(80.0, |im| {
+                    for i in 0..rows {
+                        im.id(i).small(&format!("entity {i}"));
+                    }
+                });
+            });
+        });
+    }
+}
+
+/// Synthetic input for a frame: the pointer visits the button and the field, clicks, types.
+fn input_for(frame: u64, ui: &Ui, panel: &Panel) -> Vec<InputEvent> {
+    let center = |n: Option<NodeId>| n.and_then(|n| ui.rect(n)).map(Rect::center);
+    let mut ev = Vec::new();
+    match frame % 40 {
+        5 => {
+            if let Some(c) = center(panel.button) {
+                ev.push(PointerEvent::moved(c).into());
+            }
+        }
+        10 => {
+            if let Some(c) = center(panel.button) {
+                ev.push(PointerEvent::pressed(c, PointerButton::Primary).into());
+                ev.push(PointerEvent::released(c, PointerButton::Primary).into());
+            }
+        }
+        20 => {
+            if let Some(c) = center(panel.field) {
+                ev.push(PointerEvent::moved(c).into());
+                ev.push(PointerEvent::pressed(c, PointerButton::Primary).into());
+                ev.push(PointerEvent::released(c, PointerButton::Primary).into());
+            }
+        }
+        21..=24 => ev.push(InputEvent::Text {
+            user: UserId::PRIMARY,
+            text: "ж".into(),
+        }),
+        30 => ev.push(KeyEvent::pressed(Key::Tab).into()),
+        _ => {}
+    }
+    ev
+}
 
 /// A value the simulation sends to the HUD.
 #[derive(Debug, Clone, Copy)]
@@ -123,6 +196,14 @@ fn run(
     ui.attach(health, HealthBar::default())?;
     ui.attach(list, Rows::default())?;
 
+    let mut panel = Panel {
+        paused: false,
+        speed: 1.0,
+        filter: String::new(),
+        resets: 0,
+        button: None,
+        field: None,
+    };
     let mut lines = Vec::new();
     for frame in 0..frames {
         // The simulation, on its own thread, records what the UI should show.
@@ -150,8 +231,12 @@ fn run(
         }
 
         let time = f64::from(u32::try_from(frame).unwrap_or(u32::MAX)) / 60.0;
-        let input = UiInput::new(time, Size::new(1920.0, 1080.0)).with_dt(1.0 / 60.0);
-        let out = ui.frame(&pool, &input)?;
+        let events = input_for(frame, &ui, &panel);
+        let input = UiInput::new(time, Size::new(1920.0, 1080.0))
+            .with_dt(1.0 / 60.0)
+            .with_events(&events);
+        let hp = 100_u32.saturating_sub(u32::try_from(frame % 100).unwrap_or(0));
+        let out = ui.frame_with(&pool, &input, |im| panel.build(im, frame, hp))?;
         let line = (
             out.report.frame(),
             out.mesh_hash(),
@@ -172,6 +257,9 @@ fn run(
     }
     if ui.find("menu/faulty/leak").is_some() {
         return Err("a discarded spawn leaked into the tree".into());
+    }
+    if frames >= 60 && (panel.resets == 0 || panel.filter.is_empty()) {
+        return Err("the scripted input did not reach the panel".into());
     }
     Ok(lines)
 }

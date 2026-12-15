@@ -32,12 +32,22 @@ core's pool and frame graph, so one engine has one scheduler.
 
 ## Status
 
-**0.0.1 — editor slice U1 (M1 in progress).** The headless core is in: geometry and color, the
-UI's own ids and keys, the retained node tree with journaled transactions, `UiCommands`,
-`UiInput`/`UiOutput`/`UiReport` with stable warning codes, behaviors with transactional `Cx`
-handlers and panic containment, the `Ui::frame` skeleton, the `UiTester` harness and the
-`ui_sim` example, verified frame by frame on 1 and 4 workers. Next: layout and paint (U2). See
-the [roadmap](docs/roadmap.md) and the [architecture](docs/architecture.md).
+**0.0.1 — editor slices U1–U4 (M1–M5 in progress).** The headless core of U1 (ids, the node
+tree with transactions, commands, behaviors with transactional handlers, reports) now draws:
+flex, stack and absolute layout with pixel snapping (U2); HarfRust shaping, line breaking,
+an own coverage rasterizer and a glyph atlas, with a bundled Noto Sans for Latin and Cyrillic
+(U3); input dispatch, focus, typed styles, the immediate facade and the first widgets in a dark
+theme (U4). The output is a `UiMesh` of textured triangles in batches with scissor rectangles,
+ready for the renderer's UI path. `ui_sim --verify` checks every frame on 1 and 4 workers;
+`ui_gallery` renders the widgets headless to PNG (CI uploads them with a video as the
+`ui-e2-media` artifact):
+
+```text
+cargo run --release -p pragma_ui --example ui_gallery -- target/ui_gallery
+```
+
+Next: the renderer bridge (U4b, after renderer R2) and the editor's tool widgets (U5). See the
+[roadmap](docs/roadmap.md) and the [architecture](docs/architecture.md).
 
 ## Design at a glance
 
@@ -52,7 +62,7 @@ the [roadmap](docs/roadmap.md) and the [architecture](docs/architecture.md).
   absolute popups; incremental up to layout boundaries, parallel, right-to-left aware; reference
   resolution scaling and pixel snapping for crisp lines at any scale.
 - **Text end to end, in pure Rust.** Fonts from bytes, fallback chains per script, shaping with
-  rustybuzz (complex scripts), bidi, line breaking, rich paragraphs; **crisp coverage glyphs** for
+  HarfRust (complex scripts), bidi, line breaking, rich paragraphs; **crisp coverage glyphs** for
   screen text and **MSDF glyphs** for scaled and world-space text; editing with IME.
 - **Gamepad first.** Abstract navigation actions, **spatial navigation** scored from geometry,
   focus memory, scopes and traps, `:focus-visible` by input modality — every screen works without

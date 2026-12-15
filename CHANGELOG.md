@@ -6,6 +6,40 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioni
 
 ### Added
 
+- Editor slices U2–U4 (roadmap M2–M5, DECISIONS #59–#62):
+  - Layout (U2): `flex` (direction, wrap, grow/shrink with freezing, basis, justify, align,
+    gaps), `stack`, `absolute`; min/max sizes, margins, padding, borders; the measure protocol
+    (`LayoutHost`) with per-pass and per-width caches; scroll containers laid out unbounded with
+    `f64` offsets; physical pixel snapping; `ScaleMode::Constant`.
+  - Paint (U2): `DrawList` (rounded rectangles with borders, images, 9-slice, glyph runs,
+    polygons, polylines); tessellation with feathered anti-aliasing and error-bound corners on the
+    pool in fixed chunks; `UiMesh` assembly with one texture per batch, scissor clips, culling and
+    a coalesced damage list; atlas pages and images in `UiOutput::textures`.
+  - Text (U3): fonts from bytes (`read-fonts`); HarfRust shaping with a bounded cache; UAX #14 line
+    breaking, alignment, line height, max lines, truncation with an ellipsis, measurement, carets
+    and hit testing; an own coverage rasterizer with four subpixel positions; the glyph atlas with
+    a skyline packer, LRU page recycling and a per-frame budget; the bundled Noto Sans (Latin and
+    Cyrillic, OFL) behind the feature `bundled-font`.
+  - Interaction (U4): hit testing against the displayed frame, capture and bubble, pointer
+    capture, click, double click and drag, wheel scrolling, per-user hover and press, sequential
+    keyboard focus with `:focus-visible`, cursor requests and consumed input.
+  - Style (U4): `Style`, `StylePatch`, `StyleRules`, `StateFlags`, `Icon`.
+  - The immediate facade (U4): `Ui::frame_with`, `Im` with call-site and explicit keys,
+    reconciliation and no-op frames; typed resources on `Ui`.
+  - The editing model: `Rope` and the single-line `TextEditor` (graphemes, words, filters,
+    undo/redo).
+  - Widgets (U4): label, heading, button, check box, slider, drag value, text field, collapsing
+    header, scroll area, panels; the default dark `Theme`.
+  - `pragma_ui_test`: `step_with`, scripted pointer, key, text and wheel input.
+  - Examples: `ui_sim` now drives an immediate panel of widgets with synthetic input (still
+    `--verify`); `ui_gallery` draws every widget with a software rasterizer into PNG frames,
+    uploaded by CI with an MP4 and a GIF as the `ui-e2-media` artifact.
+  - Tests: layout cases, snapping never gaps (proptest), tessellation invariants (proptest) and
+    coverage, the rasterizer against polygon areas (proptest), the atlas packer never overlaps
+    (proptest), the rope against `String` (proptest), the bounded cache under budget (proptest),
+    widget input scripts, keyed reconciliation, allocation-free unchanged immediate frames.
+- Dependencies: `harfrust` (DECISIONS #62: `rustybuzz` is unmaintained), `unicode-linebreak`, `unicode-segmentation`; `png` for development.
+
 - Editor slice U1 (roadmap M1, DECISIONS #56–#58):
   - `pragma_ui_core`: geometry (`Vec2`, `Size`, `Rect`, `Affine2`, `Edges`, `Corners`), colors
     (`Color` in sRGB, `LinearColor`), `Length` units; the UI's own `IdAllocator` and `NodeId`
@@ -45,6 +79,11 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioni
 - Workspace: the `pragma_ui_test` crate (layer 3).
 
 ### Changed
+
+- `UiSettings` gains scale mode, text budgets, tessellation tolerance and gesture settings and is
+  no longer `Eq`; `FrameCounters` gains layout, text and paint counters; `UiOutput` carries
+  textures; `UiError::InvalidData`; `TextureRef` and `BatchKind` gain atlas, image and text
+  variants; `WheelDelta` documents its sign (positive scrolls towards the end).
 
 - `UiError` gains variants for the tree and commands (`StaleId`, `OutOfMemory`,
   `CapacityExhausted`, `TooManyNodes`, `TooDeep`, `DuplicateKey`, `InvalidKey`, `PathNotFound`,

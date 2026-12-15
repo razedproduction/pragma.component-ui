@@ -12,10 +12,10 @@ Legend: ✅ done · 🚧 in progress · 📋 planned
 |---|---|---|---|
 | M0 | 0.0.1 | Repository foundation and design | ✅ |
 | M1 | 0.1.0 | Core: node tree, ids, reactive runtime, commands, the frame skeleton, determinism, reports | 🚧 |
-| M2 | 0.2.0 | Layout and paint: flex, stack, anchors, absolute, grid; scaling and snapping; `UiMesh`, caches, layers; replay | 📋 |
-| M3 | 0.3.0 | Text: fonts, fallback, shaping, bidi, line breaking, paragraphs, coverage and MSDF atlases | 📋 |
-| M4 | 0.4.0 | Style and interaction: PSS, cascade, themes, hot reload; input, hit testing, gestures, focus, spatial navigation; animation | 📋 |
-| M5 | 0.5.0 | Views and game widgets: declarative views, the immediate facade, the editing model and IME, the game widget set, the default theme | 📋 |
+| M2 | 0.2.0 | Layout and paint: flex, stack, anchors, absolute, grid; scaling and snapping; `UiMesh`, caches, layers; replay | 🚧 |
+| M3 | 0.3.0 | Text: fonts, fallback, shaping, bidi, line breaking, paragraphs, coverage and MSDF atlases | 🚧 |
+| M4 | 0.4.0 | Style and interaction: PSS, cascade, themes, hot reload; input, hit testing, gestures, focus, spatial navigation; animation | 🚧 |
+| M5 | 0.5.0 | Views and game widgets: declarative views, the immediate facade, the editing model and IME, the game widget set, the default theme | 🚧 |
 | M6 | 0.6.0 | `pragma_ui_renderer` and world-space UI; examples with a window; golden images | 📋 |
 | M7 | 0.7.0 | Tools, accessibility, localization: virtualized table and tree, menus, docking, property grid; `pragma_ui_a11y`; localizer and pseudo-localization; color glyphs; the inspector | 📋 |
 | M8 | 0.8.0 | `pragma_ui_ecs` and hardening: fuzzing, benchmark gate, replay benchmarks, semver checks | 📋 |
@@ -111,10 +111,10 @@ the immediate facade (DECISIONS #56).
 
 ## M3 — Text (0.3.0)
 
-- [ ] Fonts from bytes (`ttf-parser`), families, faces, collections; fallback chains per script;
+- [ ] Fonts from bytes (`read-fonts`, DECISIONS #62), families, faces, collections; fallback chains per script;
       parsing on the executor; fuzzed against hostile files
 - [ ] Itemization: bidi, scripts, fallback by coverage per grapheme cluster
-- [ ] Shaping with `rustybuzz`; OpenType features from styles; shape cache
+- [ ] Shaping with HarfRust (DECISIONS #62); OpenType features from styles; shape cache
 - [ ] Line breaking, alignment, line height, truncation with ellipsis, max lines; rich spans with
       inline images; text measure in the layout protocol
 - [ ] Coverage rasterizer (subpixel positions, gamma-aware) and MSDF generator, both own, with
@@ -223,26 +223,28 @@ earlier; the milestone stays open until its remaining items land.
       effects) lands after the immediate facade (U4) and before views (M5); U1 builds the hooks
       it binds to
 
-**U2 (E2) — from M2**
-- [ ] `flex`, `stack`, `absolute` (anchors and grid later); the measure protocol and its cache
-- [ ] Scroll containers; physical pixel snapping; the `Constant` scale mode
-- [ ] `DrawList`: rounded rectangles, borders, images, 9-slice (shadows and gradients later);
+**U2 (E2) — from M2** ✅ (DECISIONS #59)
+- [x] `flex`, `stack`, `absolute` (anchors and grid later); the measure protocol and its cache
+- [x] Scroll containers; physical pixel snapping; the `Constant` scale mode
+- [x] `DrawList`: rounded rectangles, borders, images, 9-slice (shadows and gradients later);
       `UiMesh` with batches, clips and the damage list
 
-**U3 (E2) — from M3**
-- [ ] Fonts from bytes; one bundled open font covering Latin and Cyrillic; shaping with
-      `rustybuzz`; simple line breaking, alignment, truncation with ellipsis; text measure
-- [ ] The coverage rasterizer and a glyph atlas with eviction under a budget
+**U3 (E2) — from M3** ✅ (DECISIONS #60)
+- [x] Fonts from bytes; one bundled open font covering Latin and Cyrillic; shaping with
+      HarfRust (DECISIONS #62); simple line breaking, alignment, truncation with ellipsis; text measure
+- [x] The coverage rasterizer and a glyph atlas with eviction under a budget
 - [ ] Later in M3: fallback chains, bidi, MSDF, rich spans
 
-**U4 (E2) — from M4 and M5**
-- [ ] `UiInput` events, hit testing (without transforms first), capture and bubble, pointer
+**U4 (E2) — from M4 and M5** ✅ (DECISIONS #61)
+- [x] `UiInput` events, hit testing (without transforms first), capture and bubble, pointer
       capture, click, double click and drag; sequential keyboard focus with `:focus-visible`
-- [ ] Styles through the Rust API and theme constants (PSS, cascade and hot reload later)
-- [ ] **The immediate facade** with call-site and explicit keys, reconciliation, no-op frames
-- [ ] Widgets: label, button, checkbox, slider and drag value, single-line text field (on the
+- [x] Styles through the Rust API and theme constants (PSS, cascade and hot reload later)
+- [x] **The immediate facade** with call-site and explicit keys, reconciliation, no-op frames
+- [x] Widgets: label, button, checkbox, slider and drag value, single-line text field (on the
       rope buffer of DECISIONS #54, without IME first), collapsing header, scroll area
-- [ ] The default dark theme
+- [x] The default dark theme
+- [x] `ui_sim --verify` covers layout, text, paint and input; `ui_gallery` renders every widget
+      headless (CI artifact `ui-e2-media`: screenshots and a video of a scripted session)
 
 **U4b (E2) — from M6**
 - [ ] `pragma_ui_renderer`: `UiMesh` to the renderer's UI path, atlas pages by asset commands

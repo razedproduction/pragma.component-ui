@@ -15,5 +15,10 @@ publish = false
 [dependencies]
 pragma_ui_runtime = { workspace = true }
 
+[dev-dependencies]
+# Widget input scripts (DECISIONS.md #51) with the bundled font for text.
+pragma_ui_test = { workspace = true }
+pragma_ui_runtime = { workspace = true, features = ["bundled-font"] }
+
 [lints]
 workspace = true

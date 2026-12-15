@@ -20,6 +20,8 @@ use pragma_ui_runtime::{Behavior, Cx, HandlerResult, Ui, UiEvent, UiInput, UiSet
 struct Counting;
 
 static COUNTING: AtomicBool = AtomicBool::new(false);
+/// The tests count globally, so they run one at a time.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
 
 fn count() {
@@ -116,6 +118,9 @@ fn allocations(ui: &mut Ui, pool: &ThreadPool, frames: u32) -> usize {
 
 #[test]
 fn steady_state_frames_do_not_allocate() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let pool = ThreadPool::new(PoolConfig::default().with_workers(2)).unwrap();
 
     // Idle: nothing to do, nothing touched.
@@ -136,4 +141,64 @@ fn steady_state_frames_do_not_allocate() {
     );
     assert!(!ticking.report().is_idle());
     assert_eq!(ticking.report().counters().handlers_run, 20);
+}
+
+/// An immediate-mode panel of styled nodes with text, laid out and painted once: frames that
+/// repeat the same calls allocate nothing (reconciliation finds every node, equal styles and
+/// texts change nothing, no stage has work).
+#[test]
+fn unchanged_immediate_frames_do_not_allocate() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    use pragma_ui_runtime::style::{Style, StyleRules};
+    use std::sync::Arc;
+
+    let pool = ThreadPool::new(PoolConfig::default().with_workers(2)).unwrap();
+    let mut ui = Ui::new(UiSettings::default()).unwrap();
+    let panel = Arc::new(StyleRules::new(Style::new().column().padding(8.0).gap(4.0)));
+    let row = Arc::new(StyleRules::new(Style::new().row().gap(4.0)));
+    const LABELS: [&str; 5] = ["alpha", "beta", "gamma", "дельта", "epsilon"];
+    let viewport = Size::new(800.0, 600.0);
+    let run = |ui: &mut Ui, frame: u32| {
+        let input = UiInput::new(f64::from(frame) / 60.0, viewport).with_dt(1.0 / 60.0);
+        let out = ui
+            .frame_with(&pool, &input, |im| {
+                let root = im.id("panel").node();
+                im.style(root, &panel);
+                im.children(root, |im| {
+                    for (i, label) in LABELS.iter().enumerate() {
+                        let r = im.id(i).node();
+                        im.style(r, &row);
+                        im.children(r, |im| {
+                            let t = im.text_node();
+                            im.text(t, label);
+                        });
+                    }
+                });
+            })
+            .unwrap();
+        assert!(!out.report.has_warnings());
+        (
+            out.report.counters().laid_out,
+            out.report.counters().tessellated,
+        )
+    };
+    for i in 0..10 {
+        run(&mut ui, i);
+    }
+    ALLOCATIONS.store(0, Ordering::SeqCst);
+    COUNTING.store(true, Ordering::SeqCst);
+    let mut work = (0, 0);
+    for i in 10..110 {
+        let (l, t) = run(&mut ui, i);
+        work = (work.0 + l, work.1 + t);
+    }
+    COUNTING.store(false, Ordering::SeqCst);
+    assert_eq!(work, (0, 0));
+    assert_eq!(
+        ALLOCATIONS.load(Ordering::SeqCst),
+        0,
+        "unchanged immediate frames allocated"
+    );
 }

@@ -2,8 +2,8 @@
 //!
 //! **Status: editor slice U2 (part of roadmap M2).** What is here:
 //!
-//! - [`Layout`]: the engine. It lays out a root of a core [`NodeTree`] from each node's
-//!   [`LayoutStyle`] — `flex` (direction, wrap, grow and shrink, basis, justify, align, gaps),
+//! - [`Layout`]: the engine. It lays out a root of a core [`NodeTree`](pragma_ui_core::tree::NodeTree) from each node's
+//!   [`LayoutStyle`](pragma_ui_core::props::LayoutStyle) — `flex` (direction, wrap, grow and shrink, basis, justify, align, gaps),
 //!   `stack`, `absolute` positioning against the parent's padding box, min and max sizes,
 //!   margins, padding and borders (border-box sizing) — and records each node's rectangle
 //!   relative to its parent and its content size.

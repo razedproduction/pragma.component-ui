@@ -18,6 +18,13 @@ cargo hack clippy --workspace --each-feature --no-dev-deps -- -D warnings
 cargo +1.88 test --workspace --all-features --all-targets   # MSRV
 ```
 
+The headless examples, as CI runs them:
+
+```bash
+cargo run -p pragma_ui --example ui_sim -- --verify                          # 1 vs 4 workers
+cargo run --release -p pragma_ui --example ui_gallery -- target/ui_gallery   # PNG screenshots
+```
+
 Replays with mesh hashes (from M2), golden images (M6), fuzzing, benchmarks with the gate and
 semver checks (M8) join this list in their milestones, with the same tools as pragma.core and
 pragma.component-rhi.
