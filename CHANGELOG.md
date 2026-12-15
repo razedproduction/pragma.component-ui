@@ -4,6 +4,11 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioni
 
 ## [Unreleased]
 
+### Changed
+
+- `pragma_renderer` pinned to the merge of renderer slice R3 (`5497e5ef`, DECISIONS #69) instead
+  of R2's; the UI path's API is unchanged.
+
 ### Added
 
 - Editor slice U5 (roadmap M7 and M6, DECISIONS #64–#68): the editor shell widgets.
