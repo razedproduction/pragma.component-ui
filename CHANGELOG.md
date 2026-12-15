@@ -6,6 +6,22 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioni
 
 ### Added
 
+- Editor slice U4b (roadmap M6, DECISIONS #63): the renderer bridge `pragma_ui_renderer`.
+  - `UiBridge`: a `UiOutput` to a layer of the renderer's UI path (renderer slice R2) — atlas pages
+    as `Coverage` pages and images as `Rgba8Srgb` pages, created, re-created on resize, updated by
+    dirty rectangle only and freed on eviction; the mesh as one `UiFrame` with a scissor per
+    batch, not re-sent while unchanged; `invalidate` after a device loss, `release`;
+    `BridgeReport` with sent frames, pages and bytes uploaded; `BridgeError`.
+  - Tests of the mapping without a GPU (a command recorder that mirrors the renderer's pages) and
+    a widget session through the bridge.
+  - The example `ui_gallery_gpu`: the widget gallery and its scripted session through the real
+    renderer on an offscreen surface (WARP, lavapipe), compared with the software rasterizer,
+    equal on 1 and 4 workers; CI uploads its images and video as the `ui-u4b-media` artifact.
+  - `ui_gallery`'s application and script moved to `examples/ui_gallery/scene.rs`, shared by both
+    examples.
+- Dependencies: `pragma_renderer` as a git dependency pinned to its R2 merge (`2d` only), allowed
+  in `deny.toml` with pragma_math.
+
 - Editor slices U2–U4 (roadmap M2–M5, DECISIONS #59–#62):
   - Layout (U2): `flex` (direction, wrap, grow/shrink with freezing, basis, justify, align,
     gaps), `stack`, `absolute`; min/max sizes, margins, padding, borders; the measure protocol

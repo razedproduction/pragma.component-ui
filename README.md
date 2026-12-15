@@ -32,7 +32,7 @@ core's pool and frame graph, so one engine has one scheduler.
 
 ## Status
 
-**0.0.1 — editor slices U1–U4 (M1–M5 in progress).** The headless core of U1 (ids, the node
+**0.0.1 — editor slices U1–U4b (M1–M6 in progress).** The headless core of U1 (ids, the node
 tree with transactions, commands, behaviors with transactional handlers, reports) now draws:
 flex, stack and absolute layout with pixel snapping (U2); HarfRust shaping, line breaking,
 an own coverage rasterizer and a glyph atlas, with a bundled Noto Sans for Latin and Cyrillic
@@ -46,7 +46,19 @@ ready for the renderer's UI path. `ui_sim --verify` checks every frame on 1 and 
 cargo run --release -p pragma_ui --example ui_gallery -- target/ui_gallery
 ```
 
-Next: the renderer bridge (U4b, after renderer R2) and the editor's tool widgets (U5). See the
+The renderer bridge `pragma_ui_renderer` (U4b) hands the output to
+[pragma_renderer](https://github.com/razedproduction/pragma.component-renderer)'s UI path:
+`UiBridge::update` records the texture pages (created once, then only their dirty rectangles)
+and the frame (only when it changed) as renderer commands. `ui_gallery_gpu` draws the same
+gallery and session through the real renderer on an offscreen surface — WARP on Windows, lavapipe
+on Linux in CI, uploaded as the `ui-u4b-media` artifact — and compares every frame with the
+software rasterizer:
+
+```text
+cargo run --release -p pragma_ui_renderer --example ui_gallery_gpu -- --adapter lavapipe --out target/ui-u4b
+```
+
+Next: the editor's tool widgets (U5). See the
 [roadmap](docs/roadmap.md) and the [architecture](docs/architecture.md).
 
 ## Design at a glance
@@ -103,7 +115,7 @@ Next: the renderer bridge (U4b, after renderer R2) and the editor's tool widgets
 | 3 | `pragma_ui_test` | Test harness: deterministic frames, queries, scripted input, snapshots | — |
 | 3 | `pragma_ui_a11y` | AccessKit tree export (M7) | — |
 | 4 | `pragma_ui` | Facade: re-exports and features | — |
-| 5 | `pragma_ui_renderer` | The `pragma_renderer` bridge (M6) | — |
+| 5 | `pragma_ui_renderer` | The `pragma_renderer` bridge: `UiMesh` and texture pages to the UI path (U4b) | — |
 | 5 | `pragma_ui_ecs` | Optional `pragma_ecs` bridge (M8) | — |
 
 ## Building

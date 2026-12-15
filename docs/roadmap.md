@@ -247,8 +247,9 @@ earlier; the milestone stays open until its remaining items land.
       headless (CI artifact `ui-e2-media`: screenshots and a video of a scripted session)
 
 **U4b (E2) — from M6**
-- [ ] `pragma_ui_renderer`: `UiMesh` to the renderer's UI path, atlas pages by asset commands
-      (needs the renderer's slice R2)
+- [x] `pragma_ui_renderer`: `UiMesh` to the renderer's UI path, atlas pages by UI texture
+      commands with dirty-rectangle updates, unchanged frames not re-sent (DECISIONS #63); the
+      gallery rendered on WARP and lavapipe (`ui_gallery_gpu`)
 
 **U5 (E3) — from M7 and M6**
 - [ ] Tree with lazy children, virtualized list, menu bar and context menu

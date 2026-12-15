@@ -19,7 +19,7 @@ pragma_ui_widgets  = 3   # the built-in widget library and the default theme
 pragma_ui_test     = 3   # headless test harness: deterministic frames, queries, scripted input (DECISIONS.md #51)
 pragma_ui          = 4   # facade: re-exports, prelude, features
 # pragma_ui_a11y     = 3   # AccessKit tree export (roadmap M7, DECISIONS.md #27)
-# pragma_ui_renderer = 5   # the pragma_renderer bridge (roadmap M6, DECISIONS.md #12)
+pragma_ui_renderer = 5   # the pragma_renderer bridge: UiMesh and texture pages to the UI path (U4b, DECISIONS.md #12, #63)
 # pragma_ui_ecs      = 5   # the optional pragma_ecs bridge (roadmap M8, DECISIONS.md #13)
 
 [allow]

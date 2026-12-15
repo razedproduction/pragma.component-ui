@@ -11,10 +11,14 @@ env:
   RUSTDOCFLAGS: -D warnings
 
 # The checks every pragma repository runs on every PR, plus `ui_sim --verify` (from M1) and the
-# `ui_gallery` screenshots and video as the `ui-e2-media` artifact (editor slices U2–U4). Replays
-# with mesh hashes (M2), golden images through the renderer bridge (M6), fuzzing, semver-checks and
-# the bench gate (M8) join in their milestones (docs/roadmap.md), as in pragma.core and
-# pragma.component-rhi.
+# `ui_gallery` screenshots and video as the `ui-e2-media` artifact (editor slices U2–U4), and the
+# same gallery through the real renderer (`pragma_ui_renderer`'s `ui_gallery_gpu`) on WARP and
+# lavapipe as the `ui-u4b-media` artifact (U4b). Replays with mesh hashes (M2), golden images
+# through the renderer bridge (M6), fuzzing, semver-checks and the bench gate (M8) join in their
+# milestones (docs/roadmap.md), as in pragma.core and pragma.component-rhi.
+#
+# pragma_renderer and pragma_math are public git dependencies pinned by `rev`: no token
+# (DECISIONS.md #63).
 
 jobs:
   check:
@@ -37,6 +41,9 @@ jobs:
       # The headless vertical slice: the same session on 1 and 4 workers, frame by frame
       # (DECISIONS.md #31, #36).
       - run: cargo run -p pragma_ui --example ui_sim -- --verify
+      # The gallery through the bridge on the renderer's null backend: mesh hashes equal on 1 and
+      # 4 workers (U4b, DECISIONS.md #63).
+      - run: cargo run -p pragma_ui_renderer --example ui_gallery_gpu
 
   media:
     name: UI gallery screenshots and video
@@ -65,6 +72,65 @@ jobs:
             target/ui-e2-media/*.gif
             target/ui-e2-media/frames/
           if-no-files-found: error
+
+  gpu-media:
+    name: Gallery through the renderer on ${{ matrix.adapter }} (images, video)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            adapter: warp
+          - os: ubuntu-latest
+            adapter: lavapipe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      # The software adapter is required, so a runner without it fails instead of passing
+      # silently: WARP (D3D12) on Windows, lavapipe (Mesa's Vulkan llvmpipe) on Linux, as in
+      # pragma.component-renderer. ffmpeg is a tool of this job only.
+      - name: lavapipe and ffmpeg
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers ffmpeg
+      - name: ffmpeg
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
+      # The widget gallery and its scripted session through `UiBridge` and the renderer's UI path
+      # on an offscreen surface: mesh and pixel hashes equal on 1 and 4 workers, every frame
+      # compared with the software rasterizer, screenshots and frames as PNG.
+      - name: ui_gallery_gpu (${{ matrix.adapter }})
+        run: cargo run --release -p pragma_ui_renderer --example ui_gallery_gpu -- --adapter ${{ matrix.adapter }} --out target/ui-u4b
+      - name: video
+        shell: bash
+        run: |
+          src="target/ui-u4b/${{ matrix.adapter }}"
+          out="target/media/${{ matrix.adapter }}"
+          mkdir -p "$out"
+          cp "$src"/*.png "$out/"
+          cp -r "$src/frames" "$out/frames"
+          ffmpeg -loglevel error -y -framerate 30 -i "$src/frames/frame_%04d.png" -c:v libx264 -pix_fmt yuv420p -movflags +faststart -vf "pad=ceil(iw/2)*2:ceil(ih/2)*2" "$out/ui_gallery_gpu.mp4"
+          ffmpeg -loglevel error -y -framerate 30 -i "$src/frames/frame_%04d.png" -vf "fps=15,split[a][b];[a]palettegen[p];[b][p]paletteuse" "$out/ui_gallery_gpu.gif"
+          ls -l "$out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-u4b-media-${{ matrix.adapter }}
+          path: target/media
+          if-no-files-found: error
+
+  gpu-media-merge:
+    name: ui-u4b-media
+    needs: gpu-media
+    runs-on: ubuntu-latest
+    steps:
+      # One artifact with both adapters: `warp/` and `lavapipe/`, each with PNGs, frames, MP4 and
+      # GIF.
+      - uses: actions/upload-artifact/merge@v4
+        with:
+          name: ui-u4b-media
+          pattern: ui-u4b-media-*
 
   features:
     name: Each feature of the facade
