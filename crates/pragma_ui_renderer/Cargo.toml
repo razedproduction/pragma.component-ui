@@ -1,0 +1,30 @@
+[package]
+name = "pragma_ui_renderer"
+description = "The pragma_renderer bridge of the pragma UI: UiMesh and texture pages to the renderer's UI path"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+# Unpublished until the API review (DECISIONS.md #4).
+publish = false
+
+[dependencies]
+pragma_ui_core = { workspace = true }
+pragma_renderer = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+# The `ui_gallery_gpu` example: the widget gallery of `pragma_ui` through a real renderer.
+pragma_ui = { workspace = true }
+png = { workspace = true }
+
+[[example]]
+name = "ui_gallery_gpu"
+path = "examples/ui_gallery_gpu/main.rs"
+
+[lints]
+workspace = true

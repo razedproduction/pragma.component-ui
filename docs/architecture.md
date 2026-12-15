@@ -563,13 +563,13 @@ The `pragma_ui_renderer` bridge (layer 5) connects a `Ui` to `pragma_renderer`:
 | UI output | Renderer input |
 |---|---|
 | `UiMesh` batches of screen roots | the 2D crate's UI path: indexed textured triangle lists with per-batch scissor rectangles, in display space after post, at native resolution (renderer DECISIONS #35) |
-| atlas pages and their dirty rectangles | textures through asset commands, replaced in place (renderer DECISIONS #30) |
-| images given to the UI | renderer textures (the UI keeps a mapping `ImageId` → `TextureId`) |
+| atlas pages and their dirty rectangles | `Coverage` UI texture pages, created once and updated by dirty rectangle (`update_ui_texture`, renderer DECISIONS #55; DECISIONS #63) |
+| images given to the UI | `Rgba8Srgb` UI texture pages (the bridge keeps a mapping `ImageId` → `UiTextureId`) |
 | `Viewport` nodes (a 3D view, a minimap) | sampled renderer textures from render-to-texture views |
 | world panel roots | render-to-texture targets; the game puts the texture on a mesh or sprite |
 
-The bridge is a function per frame (`draw_ui(&mut renderer, &output)`) plus setup; it holds
-no frame logic. A different renderer implements the same mapping.
+The bridge is a call per frame (`UiBridge::update(&mut commands, &output, layout_size)`, U4b)
+plus setup; it holds no frame logic and does not re-send an unchanged frame. A different renderer implements the same mapping.
 
 **GPU state loss** (DECISIONS #52): the UI keeps CPU copies of its atlas pages and last mesh; after
 the renderer recovers from a device loss (renderer DECISIONS #14), or when the UI is attached to a

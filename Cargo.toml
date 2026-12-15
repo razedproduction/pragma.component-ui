@@ -22,11 +22,19 @@ pragma_ui_paint = { path = "crates/pragma_ui_paint", version = "=0.0.1" }
 pragma_ui_runtime = { path = "crates/pragma_ui_runtime", version = "=0.0.1" }
 pragma_ui_widgets = { path = "crates/pragma_ui_widgets", version = "=0.0.1" }
 pragma_ui_test = { path = "crates/pragma_ui_test", version = "=0.0.1" }
+pragma_ui_renderer = { path = "crates/pragma_ui_renderer", version = "=0.0.1" }
+pragma_ui = { path = "crates/pragma_ui", version = "=0.0.1" }
 
 # The scheduler every pragma component runs on (DECISIONS.md #2). The UI core does not depend on
 # pragma_rhi or pragma_renderer: it emits draw data, and the renderer bridge (M6) consumes it
 # (DECISIONS.md #12).
 pragma_core = "1.1.0"
+
+# The renderer of the `pragma_ui_renderer` bridge (layer 5, DECISIONS.md #12, #63): unpublished,
+# so a git dependency pinned to a commit (`rev`) and allowed in `deny.toml` `[sources]
+# allow-git`. Only its UI path (`2d`). The commit is the merge of renderer slice R2 (renderer
+# DECISIONS #55, #56); it brings pragma_math e0c633d0 (one revision in the whole tree).
+pragma_renderer = { git = "https://github.com/razedproduction/pragma.component-renderer", rev = "179e09163b269edabd9cdaa1b9d5cc21a4512c23", version = "=0.0.1", default-features = false, features = ["2d"] }
 
 # External - pure Rust only (deny.toml). Text shaping, font parsing and Unicode crates join the
 # tree with the milestone that uses them (DECISIONS.md #19).
