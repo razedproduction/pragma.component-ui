@@ -251,12 +251,16 @@ earlier; the milestone stays open until its remaining items land.
       commands with dirty-rectangle updates, unchanged frames not re-sent (DECISIONS #63); the
       gallery rendered on WARP and lavapipe (`ui_gallery_gpu`)
 
-**U5 (E3) — from M7 and M6**
-- [ ] Tree with lazy children, virtualized list, menu bar and context menu
-- [ ] Property grid (`Inspect`) over the runtime's type registry with field access (engine
-      DECISIONS #7: one reflection mechanism, no UI-only one)
-- [ ] Docking within a root: splits and tabs
-- [ ] Viewport nodes from M6: a renderer texture inside the UI, input forwarded to its owner
+**U5 (E3) — from M7 and M6** ✅ (DECISIONS #64–#68)
+- [x] Tree with lazy children, virtualized list, menu bar and context menu (and a combo)
+- [x] Property grid over the UI's own `Inspect` protocol, which the runtime's type registry maps
+      onto one to one through the editor's adapter (engine DECISIONS #7: one reflection
+      mechanism, no UI-only one); edits are events for undoable commands
+- [x] Docking within a root: splits and tabs, tabs dragged between docks, the layout as data
+- [x] Viewport nodes from M6: a renderer texture inside the UI, input forwarded to its owner in
+      the texture's pixels, pointer capture, hover and focus
+- [x] `editor_mock` and `editor_mock_gpu` (WARP, lavapipe): a mock editor and a scripted session
+      (CI artifact `ui-e3-media`)
 
 ## Out of scope
 

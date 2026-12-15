@@ -32,7 +32,7 @@ core's pool and frame graph, so one engine has one scheduler.
 
 ## Status
 
-**0.0.1 — editor slices U1–U4b (M1–M6 in progress).** The headless core of U1 (ids, the node
+**0.0.1 — editor slices U1–U5 (M1–M7 in progress).** The headless core of U1 (ids, the node
 tree with transactions, commands, behaviors with transactional handlers, reports) now draws:
 flex, stack and absolute layout with pixel snapping (U2); HarfRust shaping, line breaking,
 an own coverage rasterizer and a glyph atlas, with a bundled Noto Sans for Latin and Cyrillic
@@ -58,8 +58,18 @@ software rasterizer:
 cargo run --release -p pragma_ui_renderer --example ui_gallery_gpu -- --adapter lavapipe --out target/ui-u4b
 ```
 
-Next: the editor's tool widgets (U5). See the
-[roadmap](docs/roadmap.md) and the [architecture](docs/architecture.md).
+The editor shell (U5) adds a menu bar and context menus in an overlay, a virtualized list, a tree
+with lazy children, a property grid over the UI's own `Inspect` protocol (edits come back as
+events for undoable commands), docking with splits, tabs and tab drag and drop (the layout is
+data, saved as text), and viewport nodes that show a renderer texture and forward input in its
+pixels. `editor_mock` assembles them into a mock editor with a scripted session — software
+rasterized, and through the real renderer as `editor_mock_gpu` (CI artifact `ui-e3-media`):
+
+```text
+cargo run --release -p pragma_ui_renderer --example editor_mock_gpu -- --adapter lavapipe --out target/ui-e3
+```
+
+See the [roadmap](docs/roadmap.md) and the [architecture](docs/architecture.md).
 
 ## Design at a glance
 

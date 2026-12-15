@@ -10,6 +10,7 @@
 //! | `TextureRef::None` | `UiTexture::White` |
 //! | atlas page `i` (`R8`) | a `Coverage` page, created on first use, re-created when its size changes, freed when the atlas shrinks |
 //! | image (`Rgba8`, premultiplied) | an `Rgba8Srgb` page, freed when the image is removed |
+//! | `TextureRef::External` (viewport nodes) | the renderer texture given to [`UiBridge::set_external`]: `UiTexture::Asset` (a render target's view) or a page |
 //! | a page's dirty rectangle | `update_ui_texture` of exactly that rectangle |
 //! | the mesh's batches | one [`UiFrame`](pragma_renderer::d2::UiFrame) of one layer: vertices and indices copied once, one renderer batch per UI batch, the clip as its scissor |
 //! | an unchanged mesh | nothing: the renderer keeps the layer until it is set again |

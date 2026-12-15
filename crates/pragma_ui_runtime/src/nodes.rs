@@ -20,6 +20,8 @@ pub(crate) enum Content {
     None,
     Text(String),
     Image(ImageId),
+    /// An external texture filling the content box (viewport nodes, DECISIONS.md #64).
+    External(crate::core::texture::ExternalTexture),
 }
 
 /// A text selection and caret drawn by an editable text node.

@@ -425,3 +425,382 @@ impl Behavior for TextEditing {
         Ok(())
     }
 }
+
+// -------------------------------------------------------------------------------------------
+// Editor widgets (editor slice U5).
+
+/// A click on an item: the frame, the click count and where.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct ItemClick {
+    /// The frame of the click.
+    pub frame: u64,
+    /// The button.
+    pub button: PointerButton,
+    /// 1 for a click, 2 for a double click; 1 for activation by a key.
+    pub count: u32,
+    /// Where, in logical pixels (the item's center for a key).
+    pub position: pragma_ui_runtime::core::geometry::Vec2,
+}
+
+/// A drag of an item, as of one frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct ItemDrag {
+    /// The frame of the last drag event.
+    pub frame: u64,
+    /// The phase of the last drag event.
+    pub phase: DragPhase,
+    /// Where the press was.
+    pub start: pragma_ui_runtime::core::geometry::Vec2,
+    /// Where the pointer is.
+    pub position: pragma_ui_runtime::core::geometry::Vec2,
+    /// The movement during this frame.
+    pub delta: pragma_ui_runtime::core::geometry::Vec2,
+}
+
+/// Clicks, keys and drags of an item in a list, tree, menu, tab bar or splitter: the widget
+/// reads what happened this frame.
+#[derive(Debug, Clone, Default)]
+pub struct ItemInput {
+    /// The last click of any button (or activation by Enter, Space, `Confirm`).
+    pub click: Option<ItemClick>,
+    /// The last navigation key while focused: the frame and the key.
+    pub key: Option<(u64, Key)>,
+    /// The last drag.
+    pub drag: Option<ItemDrag>,
+}
+
+impl ItemInput {
+    /// The drag in progress (started and not ended), as of its last event.
+    #[must_use]
+    pub fn dragging(&self) -> Option<ItemDrag> {
+        self.drag.filter(|d| d.phase != DragPhase::End)
+    }
+}
+
+impl ItemInput {
+    /// The click of this frame, if any.
+    #[must_use]
+    pub fn clicked(&self, frame: u64) -> Option<ItemClick> {
+        self.click.filter(|c| c.frame == frame)
+    }
+
+    /// The drag of this frame, if any.
+    #[must_use]
+    pub fn dragged(&self, frame: u64) -> Option<ItemDrag> {
+        self.drag.filter(|d| d.frame == frame)
+    }
+
+    /// The navigation key of this frame, if any.
+    #[must_use]
+    pub fn key(&self, frame: u64) -> Option<Key> {
+        self.key.filter(|k| k.0 == frame).map(|k| k.1)
+    }
+}
+
+impl Behavior for ItemInput {
+    fn name(&self) -> &'static str {
+        "ItemInput"
+    }
+
+    fn on_event(&mut self, cx: &mut Cx<'_>, event: &UiEvent<'_>) -> HandlerResult {
+        if !matches!(cx.phase(), Phase::Target | Phase::Bubble)
+            || cx
+                .state(cx.node())
+                .contains(pragma_ui_runtime::style::StateFlags::DISABLED)
+        {
+            return Ok(());
+        }
+        let frame = cx.frame();
+        match event {
+            UiEvent::Click(c) => {
+                self.click = Some(ItemClick {
+                    frame,
+                    button: c.button,
+                    count: c.count,
+                    position: c.position,
+                });
+                cx.stop_propagation();
+            }
+            e if is_activation(e) && cx.is_focused() => {
+                let center = cx.rect(cx.node()).map(|r| r.center()).unwrap_or_default();
+                self.click = Some(ItemClick {
+                    frame,
+                    button: PointerButton::Primary,
+                    count: 1,
+                    position: center,
+                });
+                cx.stop_propagation();
+            }
+            UiEvent::Key(k) if k.pressed && cx.is_focused() => {
+                if matches!(
+                    k.key,
+                    Key::ArrowUp
+                        | Key::ArrowDown
+                        | Key::ArrowLeft
+                        | Key::ArrowRight
+                        | Key::Home
+                        | Key::End
+                        | Key::Escape
+                ) {
+                    self.key = Some((frame, k.key));
+                    cx.stop_propagation();
+                }
+            }
+            UiEvent::Drag(d) => {
+                let delta = match self.drag {
+                    Some(prev) if prev.frame == frame && d.phase != DragPhase::Start => {
+                        pragma_ui_runtime::core::geometry::Vec2::new(
+                            prev.delta.x + d.delta.x,
+                            prev.delta.y + d.delta.y,
+                        )
+                    }
+                    _ => d.delta,
+                };
+                self.drag = Some(ItemDrag {
+                    frame,
+                    phase: d.phase,
+                    start: d.start,
+                    position: d.position,
+                    delta,
+                });
+                cx.stop_propagation();
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// The transparent layer under an open popup: a press on it (outside the popup) closes the
+/// popup and is consumed.
+#[derive(Debug, Clone, Default)]
+pub struct Backdrop {
+    /// The frame of the last press.
+    pub pressed: u64,
+    /// Where the pointer is over the backdrop (a menu bar under it switches menus by this).
+    pub pointer: Option<pragma_ui_runtime::core::geometry::Vec2>,
+}
+
+impl Behavior for Backdrop {
+    fn name(&self) -> &'static str {
+        "Backdrop"
+    }
+
+    fn on_event(&mut self, cx: &mut Cx<'_>, event: &UiEvent<'_>) -> HandlerResult {
+        if let UiEvent::Pointer(p) = event {
+            match p.action {
+                PointerAction::Down(_) => {
+                    self.pressed = cx.frame();
+                    self.pointer = Some(p.position);
+                    cx.stop_propagation();
+                }
+                PointerAction::Move | PointerAction::Enter => self.pointer = Some(p.position),
+                PointerAction::Leave => self.pointer = None,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Input forwarded by a viewport node to the owner of its texture, in the texture's pixels
+/// (the top-left texel is the origin; positions outside while the pointer is captured are
+/// outside `0..size`).
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum ViewportEvent {
+    /// The pointer moved over the viewport (or anywhere while captured).
+    PointerMove {
+        /// Where, in texture pixels.
+        position: pragma_ui_runtime::core::geometry::Vec2,
+    },
+    /// A button went down over the viewport: the viewport takes the focus and captures the
+    /// pointer until every button is up.
+    PointerDown {
+        /// The button.
+        button: PointerButton,
+        /// Where, in texture pixels.
+        position: pragma_ui_runtime::core::geometry::Vec2,
+        /// Modifier keys.
+        modifiers: Modifiers,
+    },
+    /// A button went up.
+    PointerUp {
+        /// The button.
+        button: PointerButton,
+        /// Where, in texture pixels.
+        position: pragma_ui_runtime::core::geometry::Vec2,
+        /// Modifier keys.
+        modifiers: Modifiers,
+    },
+    /// The wheel, in logical pixels of scroll (positive: down, right).
+    Wheel {
+        /// The scroll.
+        delta: pragma_ui_runtime::core::geometry::Vec2,
+        /// Where, in texture pixels.
+        position: pragma_ui_runtime::core::geometry::Vec2,
+    },
+    /// A key while the viewport has the focus.
+    Key(KeyEvent),
+    /// Text typed while the viewport has the focus.
+    Text(String),
+    /// The pointer entered.
+    Enter,
+    /// The pointer left (and is not captured).
+    Leave,
+    /// The viewport gained (`true`) or lost the focus.
+    Focus(bool),
+}
+
+/// The most events a viewport keeps between frames when its widget is not called (a hidden
+/// tab): older ones are dropped.
+pub const VIEWPORT_EVENT_LIMIT: usize = 256;
+
+/// Forwards pointer, wheel, key and text input over a viewport node to the owner of its
+/// texture ([`ViewportEvent`]): pixel coordinates of the texture, pointer capture while a
+/// button is down, hover and focus.
+#[derive(Debug, Clone, Default)]
+pub struct ViewportInput {
+    /// The texture's size in pixels, set by the widget every frame.
+    pub texture_size: (u32, u32),
+    /// Events since the widget last took them.
+    pub events: Vec<ViewportEvent>,
+    /// The pointer in texture pixels, while over the viewport or captured.
+    pub pointer: Option<pragma_ui_runtime::core::geometry::Vec2>,
+    /// Buttons down (a bit per button), while the pointer is captured.
+    pub buttons: u8,
+    /// Whether it has the focus.
+    pub focused: bool,
+    /// Whether the pointer is over it.
+    pub hovered: bool,
+}
+
+fn button_bit(b: PointerButton) -> u8 {
+    match b {
+        PointerButton::Primary => 1,
+        PointerButton::Secondary => 2,
+        PointerButton::Middle => 4,
+        _ => 8,
+    }
+}
+
+impl ViewportInput {
+    fn push(&mut self, e: ViewportEvent) {
+        if self.events.len() >= VIEWPORT_EVENT_LIMIT {
+            let _ = self.events.remove(0);
+        }
+        if self.events.try_reserve(1).is_ok() {
+            self.events.push(e);
+        }
+    }
+
+    /// Logical pixels of the UI to texture pixels.
+    fn to_texture(
+        &self,
+        cx: &Cx<'_>,
+        p: pragma_ui_runtime::core::geometry::Vec2,
+    ) -> pragma_ui_runtime::core::geometry::Vec2 {
+        let Some(r) = cx.content_rect(cx.node()) else {
+            return p;
+        };
+        #[allow(clippy::cast_precision_loss)]
+        let (tw, th) = (self.texture_size.0 as f32, self.texture_size.1 as f32);
+        let (w, h) = (r.width().max(1.0), r.height().max(1.0));
+        pragma_ui_runtime::core::geometry::Vec2::new(
+            (p.x - r.min.x) / w * tw,
+            (p.y - r.min.y) / h * th,
+        )
+    }
+}
+
+impl Behavior for ViewportInput {
+    fn name(&self) -> &'static str {
+        "ViewportInput"
+    }
+
+    fn on_event(&mut self, cx: &mut Cx<'_>, event: &UiEvent<'_>) -> HandlerResult {
+        let me = cx.node();
+        match event {
+            UiEvent::Focus(f) if cx.phase() == Phase::Target => {
+                self.focused = f.gained;
+                cx.set_state(me, pragma_ui_runtime::style::StateFlags::CHECKED, f.gained);
+                self.push(ViewportEvent::Focus(f.gained));
+            }
+            UiEvent::Pointer(p) if p.target == me => {
+                let at = self.to_texture(cx, p.position);
+                match p.action {
+                    PointerAction::Enter => {
+                        self.hovered = true;
+                        self.push(ViewportEvent::Enter);
+                    }
+                    PointerAction::Leave => {
+                        self.hovered = false;
+                        if self.buttons == 0 {
+                            self.pointer = None;
+                            self.push(ViewportEvent::Leave);
+                        }
+                    }
+                    PointerAction::Move => {
+                        self.pointer = Some(at);
+                        self.push(ViewportEvent::PointerMove { position: at });
+                    }
+                    PointerAction::Down(button) => {
+                        if !cx.is_focused() {
+                            cx.focus(me, false);
+                        }
+                        cx.capture_pointer();
+                        self.buttons |= button_bit(button);
+                        self.pointer = Some(at);
+                        self.push(ViewportEvent::PointerDown {
+                            button,
+                            position: at,
+                            modifiers: p.modifiers,
+                        });
+                    }
+                    PointerAction::Up(button) => {
+                        self.buttons &= !button_bit(button);
+                        if self.buttons == 0 {
+                            cx.release_pointer();
+                        }
+                        self.push(ViewportEvent::PointerUp {
+                            button,
+                            position: at,
+                            modifiers: p.modifiers,
+                        });
+                    }
+                    PointerAction::Cancel => {
+                        self.buttons = 0;
+                        cx.release_pointer();
+                    }
+                    _ => {}
+                }
+                cx.stop_propagation();
+            }
+            UiEvent::Wheel(w) if matches!(cx.phase(), Phase::Target | Phase::Bubble) => {
+                let at = self.to_texture(cx, w.position);
+                self.push(ViewportEvent::Wheel {
+                    delta: w.delta,
+                    position: at,
+                });
+                cx.stop_propagation();
+            }
+            UiEvent::Key(k) if cx.phase() == Phase::Target && cx.is_focused() => {
+                // Tab still moves the focus out of the viewport.
+                if k.key != Key::Tab {
+                    self.push(ViewportEvent::Key(**k));
+                    cx.stop_propagation();
+                }
+            }
+            UiEvent::Text(t) if cx.phase() == Phase::Target && cx.is_focused() => {
+                self.push(ViewportEvent::Text((*t).to_owned()));
+                cx.stop_propagation();
+            }
+            // Drags and clicks are the press and release already forwarded.
+            UiEvent::Drag(_) | UiEvent::Click(_) => cx.stop_propagation(),
+            _ => {}
+        }
+        Ok(())
+    }
+}

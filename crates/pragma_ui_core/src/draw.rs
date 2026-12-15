@@ -26,6 +26,7 @@ use core::ops::Range;
 use crate::color::Color;
 use crate::geometry::{Corners, Edges, Rect, Size, Vec2};
 use crate::id::ImageId;
+use crate::texture::ExternalTexture;
 
 /// A border drawn inside a rectangle's edge.
 ///
@@ -105,6 +106,17 @@ pub enum DrawCmd {
         /// The source part in normalized coordinates.
         uv: Rect,
         /// Multiplied with the image.
+        tint: Color,
+    },
+    /// An external texture (a renderer's view) stretched over a rectangle (DECISIONS.md #64).
+    External {
+        /// The destination.
+        rect: Rect,
+        /// The texture.
+        texture: ExternalTexture,
+        /// The source part in normalized coordinates.
+        uv: Rect,
+        /// Multiplied with the texture.
         tint: Color,
     },
     /// An image cut into nine parts: corners keep their size, edges stretch along one axis, the
@@ -246,6 +258,16 @@ impl DrawList {
         self.cmds.push(DrawCmd::Image {
             rect,
             image,
+            uv: Rect::new(Vec2::ZERO, Vec2::ONE),
+            tint,
+        });
+    }
+
+    /// An external texture over a rectangle.
+    pub fn external(&mut self, rect: Rect, texture: ExternalTexture, tint: Color) {
+        self.cmds.push(DrawCmd::External {
+            rect,
+            texture,
             uv: Rect::new(Vec2::ZERO, Vec2::ONE),
             tint,
         });

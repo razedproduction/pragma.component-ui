@@ -11,7 +11,7 @@ use pragma_renderer::pragma_math::{Rect, Vec2};
 use pragma_ui_core::id::UiId;
 use pragma_ui_core::mesh::{ClipRect, TextureRef, UiMesh};
 use pragma_ui_core::output::UiOutput;
-use pragma_ui_core::texture::{TextureFormat, TexturePage};
+use pragma_ui_core::texture::{ExternalTexture, TextureFormat, TexturePage};
 
 use crate::BridgeError;
 
@@ -93,6 +93,8 @@ pub struct UiBridge {
     image_filter: UiFilter,
     atlas: Vec<Option<Page>>,
     images: BTreeMap<u64, Page>,
+    externals: BTreeMap<ExternalTexture, UiTexture>,
+    externals_changed: bool,
     sent: Option<Sent>,
 }
 
@@ -109,6 +111,8 @@ impl UiBridge {
             image_filter: UiFilter::Linear,
             atlas: Vec::new(),
             images: BTreeMap::new(),
+            externals: BTreeMap::new(),
+            externals_changed: false,
             sent: None,
         }
     }
@@ -175,7 +179,36 @@ impl UiBridge {
                 .images
                 .get(&id.to_bits())
                 .map(|p| UiTexture::Page(p.id)),
+            TextureRef::External(t) => self.externals.get(&t).copied(),
             _ => None,
+        }
+    }
+
+    /// Maps an [`ExternalTexture`] the UI draws (viewport nodes, DECISIONS.md #64) to a texture of
+    /// the renderer: a texture asset (`UiTexture::Asset`, a render target's view) or a page the
+    /// caller owns. The next [`update`](Self::update) sends the frame again when the mapping
+    /// changed. Batches of an unmapped handle are skipped.
+    ///
+    /// ```
+    /// use pragma_renderer::core::{IdSpace, RenderTarget};
+    /// use pragma_renderer::d2::UiTexture;
+    /// use pragma_ui_core::mesh::TextureRef;
+    /// use pragma_ui_core::texture::ExternalTexture;
+    /// use pragma_ui_renderer::UiBridge;
+    ///
+    /// let mut bridge = UiBridge::new(RenderTarget::Surface(IdSpace::new().reserve()));
+    /// let scene = ExternalTexture(1);
+    /// assert_eq!(bridge.texture(TextureRef::External(scene)), None);
+    /// bridge.set_external(scene, Some(UiTexture::White));
+    /// assert_eq!(bridge.texture(TextureRef::External(scene)), Some(UiTexture::White));
+    /// ```
+    pub fn set_external(&mut self, handle: ExternalTexture, texture: Option<UiTexture>) {
+        let old = match texture {
+            Some(t) => self.externals.insert(handle, t),
+            None => self.externals.remove(&handle),
+        };
+        if old != texture {
+            self.externals_changed = true;
         }
     }
 
@@ -207,6 +240,7 @@ impl UiBridge {
     ) -> Result<BridgeReport, BridgeError> {
         let mut report = BridgeReport::default();
         let mut mapping_changed = self.sync_textures(commands, output, &mut report)?;
+        mapping_changed |= core::mem::take(&mut self.externals_changed);
         let mesh = output.mesh;
         let sent = Sent {
             mesh_hash: mesh.content_hash(),
