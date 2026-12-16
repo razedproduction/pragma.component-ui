@@ -6,6 +6,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioni
 
 ### Changed
 
+- `pragma_renderer` pinned to renderer `main` after its PR #6 (`0c6a5d81`, DECISIONS #70): cheaper,
+  bounded debug lines; the UI path's API is unchanged.
 - `pragma_renderer` pinned to the merge of renderer slice R3 (`5497e5ef`, DECISIONS #69) instead
   of R2's; the UI path's API is unchanged.
 
