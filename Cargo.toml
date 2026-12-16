@@ -32,9 +32,10 @@ pragma_core = "1.1.0"
 
 # The renderer of the `pragma_ui_renderer` bridge (layer 5, DECISIONS.md #12, #63): unpublished,
 # so a git dependency pinned to a commit (`rev`) and allowed in `deny.toml` `[sources]
-# allow-git`. Only its UI path (`2d`). The commit is the merge of renderer slice R3 (DECISIONS.md
-# #69; the UI path's API is R2's); it brings pragma_math e0c633d0 (one revision in the whole tree).
-pragma_renderer = { git = "https://github.com/razedproduction/pragma.component-renderer", rev = "5497e5efbab9e6c64d8eea972bd752c35ff39eb9", version = "=0.0.1", default-features = false, features = ["2d"] }
+# allow-git`. Only its UI path (`2d`). The commit is renderer `main` after its PR #6, the debug
+# lines performance fix (DECISIONS.md #70; the UI path's API is R2's); it brings pragma_math
+# e0c633d0 (one revision in the whole tree).
+pragma_renderer = { git = "https://github.com/razedproduction/pragma.component-renderer", rev = "0c6a5d811a2ab4e63dc0b01ac93615443f0d33f1", version = "=0.0.1", default-features = false, features = ["2d"] }
 
 # External - pure Rust only (deny.toml). Text shaping, font parsing and Unicode crates join the
 # tree with the milestone that uses them (DECISIONS.md #19).

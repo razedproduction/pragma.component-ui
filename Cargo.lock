@@ -833,7 +833,7 @@ dependencies = [
 [[package]]
 name = "pragma_renderer"
 version = "0.0.1"
-source = "git+https://github.com/razedproduction/pragma.component-renderer?rev=5497e5efbab9e6c64d8eea972bd752c35ff39eb9#5497e5efbab9e6c64d8eea972bd752c35ff39eb9"
+source = "git+https://github.com/razedproduction/pragma.component-renderer?rev=0c6a5d811a2ab4e63dc0b01ac93615443f0d33f1#0c6a5d811a2ab4e63dc0b01ac93615443f0d33f1"
 dependencies = [
  "pragma_renderer_2d",
  "pragma_renderer_core",
@@ -842,7 +842,7 @@ dependencies = [
 [[package]]
 name = "pragma_renderer_2d"
 version = "0.0.1"
-source = "git+https://github.com/razedproduction/pragma.component-renderer?rev=5497e5efbab9e6c64d8eea972bd752c35ff39eb9#5497e5efbab9e6c64d8eea972bd752c35ff39eb9"
+source = "git+https://github.com/razedproduction/pragma.component-renderer?rev=0c6a5d811a2ab4e63dc0b01ac93615443f0d33f1#0c6a5d811a2ab4e63dc0b01ac93615443f0d33f1"
 dependencies = [
  "pragma_math",
  "pragma_renderer_core",
@@ -852,7 +852,7 @@ dependencies = [
 [[package]]
 name = "pragma_renderer_core"
 version = "0.0.1"
-source = "git+https://github.com/razedproduction/pragma.component-renderer?rev=5497e5efbab9e6c64d8eea972bd752c35ff39eb9#5497e5efbab9e6c64d8eea972bd752c35ff39eb9"
+source = "git+https://github.com/razedproduction/pragma.component-renderer?rev=0c6a5d811a2ab4e63dc0b01ac93615443f0d33f1#0c6a5d811a2ab4e63dc0b01ac93615443f0d33f1"
 dependencies = [
  "pragma_math",
  "pragma_rhi",
