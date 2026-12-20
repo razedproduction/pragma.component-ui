@@ -41,6 +41,7 @@ use pragma_ui_core::geometry::{Corners, Edges};
 use pragma_ui_core::id::ImageId;
 use pragma_ui_core::length::Length;
 use pragma_ui_core::output::CursorIcon;
+pub use pragma_ui_core::props::{AbsoluteCollision, GlyphMode, WritingDirection};
 use pragma_ui_core::props::{
     Align, Dimension, Display, FlexDirection, FlexWrap, Justify, LayoutMode, LayoutStyle, Overflow,
     Position, TextAlign, TextOverflow, TextStyle, TextWrap,

@@ -88,6 +88,10 @@ pub enum LayoutMode {
     /// Children on top of each other, each aligned in the container by `align_items` (or its
     /// `align_self`) on both axes.
     Stack,
+    /// Fixed-column row-major grid.
+    Grid,
+    /// HUD-style placement against one or more edges.
+    Anchors,
 }
 
 /// Whether a node is placed by its container or positioned against it.
@@ -100,6 +104,28 @@ pub enum Position {
     /// Out of flow: placed by `inset` against the parent's padding box, on top of in-flow
     /// siblings.
     Absolute,
+}
+
+/// What an absolutely positioned node does when its box crosses the containing block.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum AbsoluteCollision {
+    /// Clamp the final box to the containing block.
+    Clamp,
+    /// Keep the authored position even when it crosses the containing block.
+    #[default]
+    Allow,
+}
+
+/// Horizontal writing direction used to mirror layout placement.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum WritingDirection {
+    /// Left-to-right placement.
+    #[default]
+    Ltr,
+    /// Right-to-left mirror placement.
+    Rtl,
 }
 
 /// The main axis of a flex container.
@@ -268,6 +294,16 @@ pub struct LayoutStyle {
     pub overflow_x: Overflow,
     /// Vertical overflow.
     pub overflow_y: Overflow,
+    /// Collision behavior for [`Position::Absolute`] children.
+    pub absolute_collision: AbsoluteCollision,
+    /// Horizontal writing direction used to mirror grid and edge placement.
+    pub writing_direction: WritingDirection,
+    /// Number of columns in a [`LayoutMode::Grid`] container.
+    pub grid_columns: u32,
+    /// Number of rows in a [`LayoutMode::Grid`] container (`0`: implicit).
+    pub grid_rows: u32,
+    /// Edge offsets used by [`LayoutMode::Anchors`] children.
+    pub anchor: Edges<Dimension>,
 }
 
 impl Default for LayoutStyle {
@@ -315,6 +351,11 @@ impl LayoutStyle {
         basis: Dimension::Auto,
         overflow_x: Overflow::Visible,
         overflow_y: Overflow::Visible,
+        absolute_collision: AbsoluteCollision::Allow,
+        writing_direction: WritingDirection::Ltr,
+        grid_columns: 1,
+        grid_rows: 0,
+        anchor: Edges::all(Dimension::Auto),
     };
 
     setter!(
@@ -380,6 +421,26 @@ impl LayoutStyle {
     setter!(
         /// Sets [`basis`](Self::basis).
         with_basis, basis: Dimension
+    );
+    setter!(
+        /// Sets [`grid_columns`](Self::grid_columns).
+        with_grid_columns, grid_columns: u32
+    );
+    setter!(
+        /// Sets [`grid_rows`](Self::grid_rows).
+        with_grid_rows, grid_rows: u32
+    );
+    setter!(
+        /// Sets [`anchor`](Self::anchor).
+        with_anchor, anchor: Edges<Dimension>
+    );
+    setter!(
+        /// Sets [`absolute_collision`](Self::absolute_collision).
+        with_absolute_collision, absolute_collision: AbsoluteCollision
+    );
+    setter!(
+        /// Sets [`writing_direction`](Self::writing_direction).
+        with_writing_direction, writing_direction: WritingDirection
     );
 
     /// Sets [`align_self`](Self::align_self).
@@ -534,6 +595,38 @@ pub struct TextStyle {
     pub overflow: TextOverflow,
     /// The maximum number of lines; `0` is unlimited.
     pub max_lines: u32,
+    /// Glyph raster mode override (`Automatic`, `Coverage`, or `Msdf`).
+    pub glyph_mode: GlyphMode,
+}
+
+/// How text glyphs are rasterized.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum GlyphMode {
+    /// Coverage below the large-text threshold, MSDF at/above it.
+    #[default]
+    Automatic,
+    /// Exact coverage glyphs for pixel-size text.
+    Coverage,
+    /// Signed-distance glyphs for scalable text.
+    Msdf,
+}
+
+impl GlyphMode {
+    /// Resolves automatic mode for a logical text size.
+    #[must_use]
+    pub const fn resolve(self, logical_size: f32) -> Self {
+        match self {
+            Self::Automatic => {
+                if logical_size.is_finite() && logical_size >= 48.0 {
+                    Self::Msdf
+                } else {
+                    Self::Coverage
+                }
+            }
+            mode => mode,
+        }
+    }
 }
 
 impl Default for TextStyle {
@@ -553,6 +646,7 @@ impl TextStyle {
         wrap: TextWrap::Wrap,
         overflow: TextOverflow::Clip,
         max_lines: 0,
+        glyph_mode: GlyphMode::Automatic,
     };
 
     /// Sets [`font`](Self::font).
@@ -611,6 +705,13 @@ impl TextStyle {
         self
     }
 
+    /// Sets [`glyph_mode`](Self::glyph_mode).
+    #[must_use]
+    pub const fn with_glyph_mode(mut self, glyph_mode: GlyphMode) -> Self {
+        self.glyph_mode = glyph_mode;
+        self
+    }
+
     /// Whether two styles shape and break text the same way (everything but the color).
     #[must_use]
     pub fn same_layout(&self, other: &Self) -> bool {
@@ -621,6 +722,7 @@ impl TextStyle {
             && self.wrap == other.wrap
             && self.overflow == other.overflow
             && self.max_lines == other.max_lines
+            && self.glyph_mode == other.glyph_mode
     }
 }
 

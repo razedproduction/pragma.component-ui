@@ -63,6 +63,17 @@ impl Border {
     }
 }
 
+/// Direction of a linear gradient.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum GradientAxis {
+    /// Left to right.
+    #[default]
+    Horizontal,
+    /// Top to bottom.
+    Vertical,
+}
+
 /// One textured quad of a glyph run: its rectangle and its texture coordinates (normalized).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 #[non_exhaustive]
@@ -96,6 +107,30 @@ pub enum DrawCmd {
         fill: Color,
         /// The border.
         border: Option<Border>,
+    },
+    /// Two-color linear gradient.
+    LinearGradient {
+        /// The destination rectangle.
+        rect: Rect,
+        /// Start color.
+        start: Color,
+        /// End color.
+        end: Color,
+        /// Gradient direction.
+        axis: GradientAxis,
+    },
+    /// A feathered blurred shadow behind a rounded rectangle.
+    Shadow {
+        /// The shadowed rectangle.
+        rect: Rect,
+        /// Corner radii.
+        radii: Corners<f32>,
+        /// Shadow color.
+        color: Color,
+        /// Pixel offset.
+        offset: Vec2,
+        /// Feather radius.
+        blur: f32,
     },
     /// An image stretched over a rectangle.
     Image {
@@ -137,6 +172,15 @@ pub enum DrawCmd {
     },
     /// Glyph quads into one coverage atlas page.
     Glyphs {
+        /// The atlas page.
+        page: u32,
+        /// The text color.
+        color: Color,
+        /// The quads, in [`DrawList::quads`].
+        quads: Range<u32>,
+    },
+    /// MSDF glyph quads into one RGBA atlas page.
+    MsdfGlyphs {
         /// The atlas page.
         page: u32,
         /// The text color.
@@ -253,6 +297,43 @@ impl DrawList {
         });
     }
 
+    /// Appends a two-color linear gradient.
+    pub fn linear_gradient(&mut self, rect: Rect, start: Color, end: Color, axis: GradientAxis) {
+        if rect.width() > 0.0 && rect.height() > 0.0 && (start.a > 0 || end.a > 0) {
+            self.cmds.push(DrawCmd::LinearGradient {
+                rect,
+                start,
+                end,
+                axis,
+            });
+        }
+    }
+
+    /// Appends a feathered shadow.
+    pub fn shadow(
+        &mut self,
+        rect: Rect,
+        radii: Corners<f32>,
+        color: Color,
+        offset: Vec2,
+        blur: f32,
+    ) {
+        if rect.width() > 0.0
+            && rect.height() > 0.0
+            && color.a > 0
+            && blur.is_finite()
+            && blur >= 0.0
+        {
+            self.cmds.push(DrawCmd::Shadow {
+                rect,
+                radii,
+                color,
+                offset,
+                blur,
+            });
+        }
+    }
+
     /// An image over a rectangle.
     pub fn image(&mut self, rect: Rect, image: ImageId, tint: Color) {
         self.cmds.push(DrawCmd::Image {
@@ -300,6 +381,25 @@ impl DrawList {
         let end = self.quads.len();
         if end > start {
             self.cmds.push(DrawCmd::Glyphs {
+                page,
+                color,
+                quads: range(start, end),
+            });
+        }
+    }
+
+    /// A run of MSDF glyph quads on one RGBA atlas page.
+    pub fn msdf_glyphs(
+        &mut self,
+        page: u32,
+        color: Color,
+        quads: impl IntoIterator<Item = GlyphQuad>,
+    ) {
+        let start = self.quads.len();
+        self.quads.extend(quads);
+        let end = self.quads.len();
+        if end > start {
+            self.cmds.push(DrawCmd::MsdfGlyphs {
                 page,
                 color,
                 quads: range(start, end),

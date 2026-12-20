@@ -493,7 +493,22 @@ impl Ui {
         let Some(d) = self.nodes.ensure(node) else {
             return;
         };
-        let offset = offset.map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
+        let max = [
+            f64::from((d.geom.content_size.width - d.geom.padding.size().width).max(0.0)),
+            f64::from((d.geom.content_size.height - d.geom.padding.size().height).max(0.0)),
+        ];
+        let offset = [
+            if offset[0].is_finite() {
+                offset[0].clamp(0.0, max[0])
+            } else {
+                0.0
+            },
+            if offset[1].is_finite() {
+                offset[1].clamp(0.0, max[1])
+            } else {
+                0.0
+            },
+        ];
         if d.scroll != offset {
             d.scroll = offset;
             self.geometry_dirty = true;

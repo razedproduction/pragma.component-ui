@@ -37,6 +37,12 @@ pub struct UiSettings {
     pub wheel_line: f32,
     /// Whether the bundled font is added by `Ui::new` (feature `bundled-font`).
     pub bundled_font: bool,
+    /// Maximum reactive settle passes in one frame.
+    pub reactive_settle_limit: usize,
+    /// Whether frame and stage profiling spans are emitted through `tracing`.
+    pub profiling: bool,
+    /// Maximum mount/work units processed by paint and tessellation in one frame.
+    pub mount_units_per_frame: u32,
 }
 
 impl Default for UiSettings {
@@ -50,6 +56,9 @@ impl Default for UiSettings {
             drag_threshold: 4.0,
             wheel_line: 40.0,
             bundled_font: true,
+            reactive_settle_limit: 64,
+            profiling: false,
+            mount_units_per_frame: 1024,
         }
     }
 }
@@ -94,6 +103,27 @@ impl UiSettings {
     #[must_use]
     pub const fn with_drag_threshold(mut self, px: f32) -> Self {
         self.drag_threshold = px;
+        self
+    }
+
+    /// Sets [`reactive_settle_limit`](Self::reactive_settle_limit).
+    #[must_use]
+    pub const fn with_reactive_settle_limit(mut self, limit: usize) -> Self {
+        self.reactive_settle_limit = limit;
+        self
+    }
+
+    /// Enables or disables frame and stage `tracing` spans.
+    #[must_use]
+    pub const fn with_profiling(mut self, enabled: bool) -> Self {
+        self.profiling = enabled;
+        self
+    }
+
+    /// Sets [`mount_units_per_frame`](Self::mount_units_per_frame).
+    #[must_use]
+    pub const fn with_mount_units_per_frame(mut self, units: u32) -> Self {
+        self.mount_units_per_frame = units;
         self
     }
 }

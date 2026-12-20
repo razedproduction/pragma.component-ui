@@ -45,9 +45,14 @@ pub mod raster;
 mod shape;
 mod system;
 
-pub use atlas::{AtlasCounters, AtlasGlyph, GlyphAtlas, GlyphKey, Lookup, SUBPIXELS};
+pub use atlas::{AtlasCounters, AtlasGlyph, GlyphAtlas, GlyphKey, GlyphKind, Lookup, SUBPIXELS};
 pub use font::{FontMetrics, FontStore, MAX_FONT_BYTES};
-pub use paragraph::{MAX_TEXT_BYTES, PositionedGlyph, TextLayout, TextLine, layout_text};
+pub use paragraph::{
+    MAX_TEXT_BYTES, MAX_TEXT_CLUSTERS, PositionedGlyph, SanitizedText, TextItem, TextLayout,
+    TextLine, TextSpan, bidi_isolate, itemize_text, layout_text, reorder_text_items,
+    rich_text_spans, sanitize_text,
+};
+pub use raster::{GlyphBitmap, MsdfBitmap, generate_msdf, rasterize, rasterize_lines};
 pub use shape::{ShapedGlyph, ShapedRun, Shaper};
 pub use system::{PaintedText, TextSettings, TextSystem};
 

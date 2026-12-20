@@ -31,6 +31,22 @@ pub struct GlyphBitmap {
     pub data: Vec<u8>,
 }
 
+/// An own four-channel signed-distance glyph bitmap (RGB distance channels, alpha coverage).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MsdfBitmap {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Horizontal offset of the left edge from the pen.
+    pub left: i32,
+    /// Vertical offset of the top edge above the baseline.
+    pub top: i32,
+    /// Four bytes per pixel: RGB signed-distance fields and alpha.
+    pub data: Vec<u8>,
+}
+
 /// Collects an outline as line segments in pixel space (y down, origin at the bitmap's
 /// top-left after `finish`).
 struct Flattener {
@@ -210,6 +226,86 @@ pub fn rasterize_lines(lines: &[[f32; 4]]) -> Option<GlyphBitmap> {
     })
 }
 
+/// Generates an own RGBA signed-distance glyph field from flattened outline segments.
+/// RGB stores bounded horizontal, vertical and Euclidean edge distances; alpha stores coverage.
+#[must_use]
+pub fn generate_msdf(lines: &[[f32; 4]], padding: u32) -> Option<MsdfBitmap> {
+    let coverage = rasterize_lines(lines)?;
+    let padding = padding.min(16);
+    let width = coverage.width.saturating_add(padding.saturating_mul(2));
+    let height = coverage.height.saturating_add(padding.saturating_mul(2));
+    let len = (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(4)?;
+    let mut data = Vec::new();
+    data.try_reserve_exact(len).ok()?;
+    data.resize(len, 0);
+
+    for y in 0..height {
+        for x in 0..width {
+            let px = x as f32 - padding as f32;
+            let py = y as f32 - padding as f32;
+            let mut nearest = f32::INFINITY;
+            let mut sx = 0.0_f32;
+            let mut sy = 0.0_f32;
+            for segment in lines {
+                let [ax, ay, bx, by] = *segment;
+                let vx = bx - ax;
+                let vy = by - ay;
+                let len2 = vx * vx + vy * vy;
+                let t = if len2 > 1e-6 {
+                    ((px - ax) * vx + (py - ay) * vy) / len2
+                } else {
+                    0.0
+                };
+                let t = t.clamp(0.0, 1.0);
+                let cx = ax + t * vx;
+                let cy = ay + t * vy;
+                let dx = px - cx;
+                let dy = py - cy;
+                let d = libm::sqrtf(dx * dx + dy * dy);
+                if d < nearest {
+                    nearest = d;
+                    sx = dx;
+                    sy = dy;
+                }
+            }
+            let encode = |d: f32| {
+                let d = d.clamp(-16.0, 16.0);
+                libm::roundf(128.0 + d * 8.0).clamp(0.0, 255.0) as u8
+            };
+            let cx = x as usize;
+            let cy = y as usize;
+            let i = (cy * width as usize + cx).saturating_mul(4);
+            if let Some(pixel) = data.get_mut(i..i.saturating_add(4)) {
+                if let Some(v) = pixel.get_mut(0) {
+                    *v = encode(sx);
+                }
+                if let Some(v) = pixel.get_mut(1) {
+                    *v = encode(sy);
+                }
+                if let Some(v) = pixel.get_mut(2) {
+                    *v = encode(nearest);
+                }
+                let coverage_x = x.saturating_sub(padding);
+                let coverage_y = y.saturating_sub(padding);
+                let coverage_i =
+                    coverage_y as usize * coverage.width as usize + coverage_x as usize;
+                if let Some(v) = pixel.get_mut(3) {
+                    *v = coverage.data.get(coverage_i).copied().unwrap_or(0);
+                }
+            }
+        }
+    }
+    Some(MsdfBitmap {
+        width,
+        height,
+        left: coverage.left - padding as i32,
+        top: coverage.top + padding as i32,
+        data,
+    })
+}
+
 /// Adds the signed area of a segment to the accumulation buffer: for each piece of the segment
 /// inside one cell, `dy` goes to the cell, split between it and the next cell by the piece's
 /// mean horizontal position, so that the running sum along the row is the covered fraction.
@@ -300,6 +396,17 @@ mod tests {
         let b =
             rasterize_lines(&polygon(&[(0.5, 0.0), (2.5, 0.0), (2.5, 1.0), (0.5, 1.0)])).unwrap();
         assert_eq!(b.data, [128, 255, 128]);
+    }
+
+    #[test]
+    fn msdf_has_rgba_distance_channels() {
+        let lines = polygon(&[(1.0, 1.0), (5.0, 1.0), (5.0, 5.0), (1.0, 5.0)]);
+        let msdf = generate_msdf(&lines, 2).unwrap();
+        assert_eq!(
+            msdf.data.len(),
+            msdf.width as usize * msdf.height as usize * 4
+        );
+        assert!(msdf.width >= 8 && msdf.height >= 8);
     }
 
     proptest! {

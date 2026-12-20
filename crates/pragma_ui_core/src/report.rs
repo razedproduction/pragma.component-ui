@@ -48,6 +48,8 @@ impl WarningCode {
     pub const INPUT_SANITIZED: Self = Self(7);
     /// A PSS declaration could not be applied to the typed style.
     pub const STYLE_DECLARATION_INVALID: Self = Self(8);
+    /// The reactive graph exceeded its bounded settle limit.
+    pub const REACTIVE_SETTLE_LIMIT: Self = Self(9);
 
     /// The number of the code.
     #[must_use]
@@ -170,6 +172,13 @@ pub enum WarningKind {
         /// One-based column in the stylesheet.
         column: usize,
     },
+    /// [`WarningCode::REACTIVE_SETTLE_LIMIT`].
+    ReactiveSettleLimit {
+        /// The signal whose value was still pending when the limit was reached.
+        signal: crate::id::SignalId,
+        /// The configured number of settle passes.
+        limit: usize,
+    },
 }
 
 impl WarningKind {
@@ -185,6 +194,7 @@ impl WarningKind {
             Self::DropPanicked { .. } => WarningCode::DROP_PANICKED,
             Self::InputSanitized { .. } => WarningCode::INPUT_SANITIZED,
             Self::StyleDeclarationInvalid { .. } => WarningCode::STYLE_DECLARATION_INVALID,
+            Self::ReactiveSettleLimit { .. } => WarningCode::REACTIVE_SETTLE_LIMIT,
         }
     }
 }
@@ -219,6 +229,10 @@ impl fmt::Display for WarningKind {
             } => write!(
                 f,
                 "invalid PSS declaration `{property}: {value}` at {line}:{column}"
+            ),
+            Self::ReactiveSettleLimit { signal, limit } => write!(
+                f,
+                "reactive settle limit exceeded: signal {signal} after {limit} passes"
             ),
         }
     }
@@ -358,6 +372,10 @@ pub struct FrameCounters {
     pub glyphs_deferred: u32,
     /// Input events dispatched to behaviors (handler runs for input).
     pub input_dispatched: u32,
+    /// Nodes mounted or paint/tessellated within the frame's mount budget.
+    pub mounted: u32,
+    /// Nodes left for progressive mounting on a later frame.
+    pub mounts_deferred: u32,
 }
 
 impl FrameCounters {
@@ -383,6 +401,8 @@ impl FrameCounters {
             self.glyphs_rasterized,
             self.glyphs_deferred,
             self.input_dispatched,
+            self.mounted,
+            self.mounts_deferred,
         ] {
             h.write_u32(v);
         }
@@ -442,6 +462,8 @@ impl UiReport {
                 glyphs_rasterized: 0,
                 glyphs_deferred: 0,
                 input_dispatched: 0,
+                mounted: 0,
+                mounts_deferred: 0,
             },
             warnings: Vec::new(),
             dropped: 0,

@@ -99,14 +99,17 @@ pub mod prelude {
     pub use pragma_ui_runtime::core::id::{NodeId, UiId};
     pub use pragma_ui_runtime::core::input::{InputEvent, UiInput, UserId};
     pub use pragma_ui_runtime::core::key::{KeyPath, NodeKey};
+    pub use pragma_ui_runtime::core::mesh::{RecordedUiFrame, UiRecorder};
     pub use pragma_ui_runtime::core::output::UiOutput;
     pub use pragma_ui_runtime::core::report::{UiReport, UiWarning, WarningCode};
     pub use pragma_ui_runtime::core::tree::{NodeDesc, NodeKind};
     pub use pragma_ui_runtime::pragma_core::jobs::{PoolConfig, ThreadPool};
-    pub use pragma_ui_runtime::style::{StateFlags, Style, StylePatch, StyleRules};
+    pub use pragma_ui_runtime::style::{
+        AbsoluteCollision, GlyphMode, StateFlags, Style, StylePatch, StyleRules, WritingDirection,
+    };
     pub use pragma_ui_runtime::{
-        Behavior, Cx, HandlerError, HandlerResult, Im, Phase, TextSelection, Ui, UiEvent,
-        UiSettings,
+        Behavior, Cx, HandlerError, HandlerResult, Im, Memo, Phase, ReactiveDependency, Signal,
+        TextSelection, Ui, UiEvent, UiSettings,
     };
     #[cfg(feature = "widgets")]
     pub use pragma_ui_widgets::{ImWidgets, Response, Theme};

@@ -103,7 +103,8 @@ impl Ui {
             return Ok(());
         }
         data.user_style_override = patch;
-        self.tree.mark_dirty(node, DirtyFlags::STYLE | DirtyFlags::PAINT)
+        self.tree
+            .mark_dirty(node, DirtyFlags::STYLE | DirtyFlags::PAINT)
     }
 
     /// Clears a node's user-origin paint override.

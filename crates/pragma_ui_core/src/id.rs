@@ -140,6 +140,21 @@ define_id!(
     ImageId
 );
 
+define_id!(
+    /// A reactive signal in a UI's signal arena.
+    SignalId
+);
+
+define_id!(
+    /// A memoized reactive value in a UI's signal arena.
+    MemoId
+);
+
+define_id!(
+    /// A reactive effect in a UI's signal arena.
+    EffectId
+);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Slot {
     generation: u32,

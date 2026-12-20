@@ -8,7 +8,7 @@ use std::panic::catch_unwind;
 
 use crate::behavior::{Behavior, FocusInput, Phase, UiEvent};
 use crate::core::UiError;
-use crate::core::commands::{ApplyReceipt, Message, UiCommands};
+use crate::core::commands::{ApplyReceipt, Command, Message, UiCommands};
 use crate::core::geometry::{Edges, Size};
 use crate::core::id::{NodeId, UiId};
 use crate::core::input::UserId;
@@ -18,7 +18,7 @@ use crate::core::output::CursorIcon;
 use crate::core::output::{Consumed, OutputRequest, UiOutput};
 use crate::core::report::{SourceLocation, UiReport, UiWarning, WarningKind};
 use crate::core::texture::{ImageStore, UiTextures};
-use crate::core::tree::{NodeDesc, NodeTree};
+use crate::core::tree::{DirtyFlags, NodeDesc, NodeTree};
 use crate::cx::{Cx, Op, Stage};
 use crate::input::UserState;
 use crate::layout::Layout;
@@ -161,6 +161,7 @@ pub struct Ui {
     // The immediate facade (U4).
     pub(crate) im: crate::immediate::ImState,
     pub(crate) resources: crate::resources::Resources,
+    pub(crate) reactive: crate::reactive::ReactiveRuntime,
 }
 
 impl fmt::Debug for Ui {
@@ -266,6 +267,7 @@ impl Ui {
             cursor: CursorIcon::Default,
             im: crate::immediate::ImState::default(),
             resources: crate::resources::Resources::default(),
+            reactive: crate::reactive::ReactiveRuntime::default(),
         })
     }
 
@@ -279,6 +281,35 @@ impl Ui {
     pub fn set_settings(&mut self, settings: UiSettings) {
         self.tree.set_limits(settings.limits);
         self.settings = settings;
+    }
+
+    /// Creates a typed reactive signal owned by `owner`.
+    pub fn create_signal<T: Clone + Send + 'static>(
+        &mut self,
+        owner: Option<NodeId>,
+        value: T,
+    ) -> Result<crate::Signal<T>, UiError> {
+        self.reactive.signal(owner, value)
+    }
+
+    /// Creates a memoized typed value with explicit reactive dependencies.
+    pub fn create_memo<T: Clone + Send + 'static>(
+        &mut self,
+        owner: Option<NodeId>,
+        deps: &[crate::ReactiveDependency],
+        compute: impl Fn(&crate::reactive::ReactiveRuntime) -> Option<T> + Send + 'static,
+    ) -> Result<crate::Memo<T>, UiError> {
+        self.reactive.memo(owner, deps, compute)
+    }
+
+    /// Creates an effect owned by `owner`.
+    pub fn create_effect(
+        &mut self,
+        owner: Option<NodeId>,
+        deps: &[crate::ReactiveDependency],
+        run: impl Fn(&mut crate::reactive::ReactiveRuntime) -> Result<(), UiError> + Send + 'static,
+    ) -> Result<crate::Effect, UiError> {
+        self.reactive.effect(owner, deps, run)
     }
 
     /// The tree, for queries.
@@ -351,6 +382,15 @@ impl Ui {
     ///
     /// [`UiError::CommandFailed`]: nothing of the buffer was applied.
     pub fn apply(&mut self, commands: UiCommands) -> Result<ApplyReceipt, UiError> {
+        let mut signal_write_count = 0usize;
+        for command in commands.iter() {
+            if let Command::SetSignal { signal, value } = command {
+                self.reactive
+                    .validate_signal_value(*signal, value.as_ref().type_id())?;
+                signal_write_count = signal_write_count.saturating_add(1);
+            }
+        }
+        self.reactive.reserve_signal_writes(signal_write_count)?;
         let mut receipt = commands.apply(&mut self.tree)?;
         let count = receipt.ids().len();
         self.report.counters_mut().nodes_spawned = self
@@ -364,6 +404,9 @@ impl Ui {
                 target: Target::All,
                 payload: Payload::Message(message),
             });
+        }
+        for (signal, value) in receipt.take_signal_writes() {
+            let _ = self.reactive.set_signal_box(signal, value);
         }
         self.drop_removed();
         Ok(receipt)
@@ -627,6 +670,11 @@ impl Ui {
         immediate: Option<impl FnOnce(&mut crate::Im<'_>)>,
     ) -> Result<UiOutput<'_>, UiError> {
         self.frame = self.frame.saturating_add(1);
+        let frame_span = self
+            .settings
+            .profiling
+            .then(|| tracing::debug_span!("ui.frame", frame = self.frame));
+        let _frame_guard = frame_span.map(|span| span.entered());
         let (input, fixed) = input.sanitized();
         self.report.begin_frame(self.frame, input.time);
         self.in_frame = true;
@@ -647,7 +695,10 @@ impl Ui {
         }
         self.time = input.time;
         self.dt = input.dt;
-        let scale = self.settings.scale_mode.scale(input.scale_factor);
+        let scale = self
+            .settings
+            .scale_mode
+            .scale_for(input.scale_factor, input.viewport);
         if input.viewport != self.viewport || scale.to_bits() != self.scale.to_bits() {
             self.layout_all = true;
             if self.style_sheet.is_some() {
@@ -674,17 +725,31 @@ impl Ui {
             && !self.paint_all
             && !self.any_repaint
             && !self.style_sheet_dirty
+            && !self.reactive.is_dirty()
             && self.removed_bounds.is_empty();
 
         if !idle {
             // 1. Commands, in the order they were handed over (DECISIONS.md #38).
+            let commands_span = self
+                .settings
+                .profiling
+                .then(|| tracing::debug_span!("ui.commands"));
+            let _commands_guard = commands_span.map(|span| span.entered());
             self.stage_commands();
+            drop(_commands_guard);
             // 2. Input against the frame on screen (DECISIONS.md #14), then queued events and
             //    frame requests.
             self.report.counters_mut().input_events =
                 u32::try_from(input.events.len()).unwrap_or(u32::MAX);
-            self.dispatch_input(input.events);
-            self.stage_events();
+            {
+                let input_span = self
+                    .settings
+                    .profiling
+                    .then(|| tracing::debug_span!("ui.input"));
+                let _input_guard = input_span.map(|span| span.entered());
+                self.dispatch_input(input.events);
+                self.stage_events();
+            }
             // 3. React: the immediate facade's closure (signals and effects join after it,
             //    DECISIONS.md #56).
             if let Some(f) = immediate {
@@ -692,13 +757,81 @@ impl Ui {
                 // Focus changes made by the closure deliver their events now.
                 self.stage_events();
             }
+            {
+                let react_span = self
+                    .settings
+                    .profiling
+                    .then(|| tracing::debug_span!("ui.react"));
+                let _react_guard = react_span.map(|span| span.entered());
+                match self.reactive.flush(self.settings.reactive_settle_limit) {
+                    Ok(_) => {}
+                    Err(crate::reactive::ReactiveFlushError::SettleLimit { signal, limit }) => {
+                        let kind = WarningKind::ReactiveSettleLimit { signal, limit };
+                        if let Some(owner) = self.reactive.signal_owner(signal) {
+                            self.warn_node(owner, kind, None);
+                        } else {
+                            self.warn(UiWarning::new(kind));
+                        }
+                    }
+                    Err(crate::reactive::ReactiveFlushError::Effect(error)) => {
+                        self.warn(UiWarning::new(WarningKind::HandlerFailed {
+                            behavior: "reactive effect",
+                            message: error.to_string(),
+                        }));
+                    }
+                }
+            }
+            for owner in self.reactive.take_changed() {
+                if self.tree.contains(owner) {
+                    let _ = self
+                        .tree
+                        .mark_dirty(owner, DirtyFlags::LAYOUT | DirtyFlags::PAINT);
+                    if let Some(data) = self.nodes.get_mut(owner) {
+                        data.repaint = true;
+                    }
+                }
+            }
             // 4. Style, 5. animate registered properties, 6. resolve inherited animation values,
             //    7. layout and paint.
+            let styled_span = self
+                .settings
+                .profiling
+                .then(|| tracing::debug_span!("ui.style"));
+            let _styled_guard = styled_span.map(|span| span.entered());
             let styled = self.stage_style();
+            drop(_styled_guard);
+
+            let animated_span = self
+                .settings
+                .profiling
+                .then(|| tracing::debug_span!("ui.animate"));
+            let _animated_guard = animated_span.map(|span| span.entered());
             let animated = self.stage_animate();
-            let styled = styled.saturating_add(self.stage_style());
+            let styled = styled.saturating_add({
+                drop(_animated_guard);
+                let style_span = self
+                    .settings
+                    .profiling
+                    .then(|| tracing::debug_span!("ui.style"));
+                let _style_guard = style_span.map(|span| span.entered());
+                self.stage_style()
+            });
+
+            let layout_span = self
+                .settings
+                .profiling
+                .then(|| tracing::debug_span!("ui.layout"));
+            let _layout_guard = layout_span.map(|span| span.entered());
             let laid_out = self.stage_layout();
+            drop(_layout_guard);
+
+            let paint_span = self
+                .settings
+                .profiling
+                .then(|| tracing::debug_span!("ui.paint"));
+            let _paint_guard = paint_span.map(|span| span.entered());
             let painted = self.stage_paint(pool);
+            drop(_paint_guard);
             let text = self.text.atlas_counters();
             let shaped = self.text.take_shaped();
             let counters = self.report.counters_mut();
@@ -1112,6 +1245,7 @@ impl Ui {
             .nodes_despawned
             .saturating_add(u32::try_from(removed.len()).unwrap_or(u32::MAX));
         for &node in &removed {
+            self.reactive.dispose_owner(node);
             // Node data: its painted area is damaged, its immediate key forgotten, and no user
             // keeps hovering, pressing or focusing it.
             if let Some(d) = self.nodes.get_mut(node) {

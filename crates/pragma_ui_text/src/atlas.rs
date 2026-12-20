@@ -15,7 +15,7 @@ use pragma_ui_core::hash::StableBuildHasher;
 use pragma_ui_core::id::FontId;
 use pragma_ui_core::texture::{TextureFormat, TexturePage};
 
-use crate::raster::GlyphBitmap;
+use crate::raster::{GlyphBitmap, MsdfBitmap};
 
 /// What identifies a rasterized glyph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -28,6 +28,19 @@ pub struct GlyphKey {
     pub size: u32,
     /// The horizontal subpixel position, `0..SUBPIXELS`.
     pub subpixel: u8,
+    /// Coverage or MSDF mode.
+    pub kind: GlyphKind,
+}
+
+/// A glyph atlas raster mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum GlyphKind {
+    /// R8 coverage glyph.
+    #[default]
+    Coverage,
+    /// RGBA signed-distance glyph.
+    Msdf,
 }
 
 /// Horizontal subpixel positions per pixel (DECISIONS.md #20).
@@ -163,6 +176,7 @@ pub struct GlyphAtlas {
     max_pages: u32,
     max_per_frame: u32,
     pages: Vec<TexturePage>,
+    page_formats: Vec<TextureFormat>,
     packers: Vec<Skyline>,
     page_used: Vec<u64>,
     glyphs: HashMap<GlyphKey, AtlasGlyph, StableBuildHasher>,
@@ -181,6 +195,7 @@ impl GlyphAtlas {
             max_pages: max_pages.max(1),
             max_per_frame: max_per_frame.max(1),
             pages: Vec::new(),
+            page_formats: Vec::new(),
             packers: Vec::new(),
             page_used: Vec::new(),
             glyphs: HashMap::with_hasher(StableBuildHasher),
@@ -279,14 +294,77 @@ impl GlyphAtlas {
         }
     }
 
+    /// Looks up or rasterizes an MSDF glyph into an RGBA atlas page.
+    pub fn get_msdf(
+        &mut self,
+        key: GlyphKey,
+        raster: impl FnOnce() -> Option<MsdfBitmap>,
+    ) -> Lookup {
+        if let Some(g) = self.glyphs.get(&key).copied() {
+            if g.width > 0
+                && let Some(u) = self.page_used.get_mut(g.page as usize)
+            {
+                *u = self.frame;
+            }
+            return Lookup::Ready(g);
+        }
+        if self.counters.rasterized >= self.max_per_frame {
+            self.counters.deferred = self.counters.deferred.saturating_add(1);
+            return Lookup::Deferred;
+        }
+        self.counters.rasterized = self.counters.rasterized.saturating_add(1);
+        let Some(bitmap) = raster() else {
+            let empty = AtlasGlyph::default();
+            if self.glyphs.try_reserve(1).is_ok() {
+                self.glyphs.insert(key, empty);
+            }
+            return Lookup::Ready(empty);
+        };
+        match self.allocate_kind(bitmap.width, bitmap.height, GlyphKind::Msdf) {
+            Some((page, x, y)) => {
+                if let Some(p) = self.pages.get_mut(page as usize) {
+                    p.write(x, y, bitmap.width, bitmap.height, &bitmap.data);
+                }
+                let g = AtlasGlyph {
+                    page,
+                    x,
+                    y,
+                    width: bitmap.width,
+                    height: bitmap.height,
+                    left: bitmap.left,
+                    top: bitmap.top,
+                };
+                if self.glyphs.try_reserve(1).is_ok() {
+                    self.glyphs.insert(key, g);
+                }
+                Lookup::Ready(g)
+            }
+            None => {
+                self.counters.deferred = self.counters.deferred.saturating_add(1);
+                Lookup::Deferred
+            }
+        }
+    }
+
     /// Finds room for a `w × h` glyph (with a one-pixel gutter), adding or recycling a page.
     fn allocate(&mut self, w: u32, h: u32) -> Option<(u32, u32, u32)> {
+        self.allocate_kind(w, h, GlyphKind::Coverage)
+    }
+
+    fn allocate_kind(&mut self, w: u32, h: u32, kind: GlyphKind) -> Option<(u32, u32, u32)> {
         let (pw, ph) = (w.saturating_add(1), h.saturating_add(1));
         if pw > self.page_size || ph > self.page_size {
             return None;
         }
         let size = self.page_size;
         for (i, packer) in self.packers.iter_mut().enumerate() {
+            let format = match kind {
+                GlyphKind::Coverage => TextureFormat::R8,
+                GlyphKind::Msdf => TextureFormat::Rgba8,
+            };
+            if self.page_formats.get(i).copied() != Some(format) {
+                continue;
+            }
             if let Some((x, y)) = packer.place(pw, ph, size, size) {
                 let page = u32::try_from(i).ok()?;
                 if let Some(u) = self.page_used.get_mut(i) {
@@ -296,22 +374,32 @@ impl GlyphAtlas {
             }
         }
         let page = if u32::try_from(self.pages.len()).unwrap_or(u32::MAX) < self.max_pages {
-            let p = new_page(size).ok()?;
+            let format = match kind {
+                GlyphKind::Coverage => TextureFormat::R8,
+                GlyphKind::Msdf => TextureFormat::Rgba8,
+            };
+            let p = new_page(size, format).ok()?;
             self.pages.try_reserve(1).ok()?;
             self.packers.try_reserve(1).ok()?;
             self.page_used.try_reserve(1).ok()?;
+            self.page_formats.try_reserve(1).ok()?;
             self.pages.push(p);
             self.packers.push(Skyline::new(size));
             self.page_used.push(self.frame);
+            self.page_formats.push(format);
             u32::try_from(self.pages.len().saturating_sub(1)).ok()?
         } else {
             // Recycle the least recently used page not used this frame.
             let frame = self.frame;
+            let format = match kind {
+                GlyphKind::Coverage => TextureFormat::R8,
+                GlyphKind::Msdf => TextureFormat::Rgba8,
+            };
             let (i, _) = self
                 .page_used
                 .iter()
                 .enumerate()
-                .filter(|(_, u)| **u < frame)
+                .filter(|(i, u)| **u < frame && self.page_formats.get(*i).copied() == Some(format))
                 .min_by_key(|(i, u)| (**u, *i))?;
             let page = u32::try_from(i).ok()?;
             self.glyphs.retain(|_, g| g.page != page || g.width == 0);
@@ -338,8 +426,8 @@ impl GlyphAtlas {
     }
 }
 
-fn new_page(size: u32) -> Result<TexturePage, UiError> {
-    TexturePage::new(size, size, TextureFormat::R8)
+fn new_page(size: u32, format: TextureFormat) -> Result<TexturePage, UiError> {
+    TexturePage::new(size, size, format)
 }
 
 #[cfg(test)]
@@ -355,6 +443,7 @@ mod tests {
             glyph: g,
             size: 14 * 64,
             subpixel: 0,
+            kind: GlyphKind::Coverage,
         }
     }
 
@@ -385,6 +474,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn msdf_glyph_uses_rgba_page() {
+        let mut atlas = GlyphAtlas::new(64, 1, 100);
+        atlas.begin_frame(1);
+        let bitmap = MsdfBitmap {
+            width: 8,
+            height: 8,
+            left: 0,
+            top: 0,
+            data: vec![128; 8 * 8 * 4],
+        };
+        let mut msdf_key = key(1);
+        msdf_key.kind = GlyphKind::Msdf;
+        assert!(matches!(
+            atlas.get_msdf(msdf_key, || Some(bitmap)),
+            Lookup::Ready(_)
+        ));
+        assert_eq!(atlas.pages()[0].format(), TextureFormat::Rgba8);
     }
 
     #[test]

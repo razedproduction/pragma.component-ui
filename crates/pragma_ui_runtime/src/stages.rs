@@ -19,7 +19,7 @@ use crate::layout::{LayoutHost, snap_rect};
 use crate::nodes::{Content, NodeData, NodeStore};
 use crate::paint::{MeshAssembler, tessellate};
 use crate::pragma_core::jobs::{Grain, ThreadPool};
-use crate::style::{PointerEvents, SelectorNode, StyleRules};
+use crate::style::{PointerEvents, SelectorNode, StylePatch, StyleRules};
 use crate::text::TextSystem;
 
 /// The layout engine's view of the UI: styles from the nodes, measures from the text system.
@@ -311,7 +311,10 @@ impl Ui {
                             focus_within: node.6,
                         })
                         .collect();
-                    let viewport = self.viewport;
+                    let viewport = Size::new(
+                        (self.viewport.width - self.safe_area.horizontal()).max(0.0),
+                        (self.viewport.height - self.safe_area.vertical()).max(0.0),
+                    );
                     let settings: Vec<&str> =
                         self.style_settings.iter().map(String::as_str).collect();
                     let environment = crate::style::ConditionEnvironment {
@@ -782,11 +785,19 @@ impl Ui {
         self.nodes.geom_pass = self.nodes.geom_pass.wrapping_add(1);
         let pass = self.nodes.geom_pass;
         let scale = self.scale;
+        let safe_min = Vec2::new(self.safe_area.left, self.safe_area.top);
+        let safe_size = Size::new(
+            (self.viewport.width - self.safe_area.horizontal()).max(0.0),
+            (self.viewport.height - self.safe_area.vertical()).max(0.0),
+        );
         let full = ClipRect::from_rect(Rect::new(
-            Vec2::ZERO,
-            Vec2::new(self.viewport.width * scale, self.viewport.height * scale),
+            Vec2::new(safe_min.x * scale, safe_min.y * scale),
+            Vec2::new(
+                (safe_min.x + safe_size.width) * scale,
+                (safe_min.y + safe_size.height) * scale,
+            ),
         ));
-        let full_logical = Rect::new(Vec2::ZERO, self.viewport.to_vec2());
+        let full_logical = Rect::from_origin_size(safe_min, safe_size);
         let mut stack = core::mem::take(&mut self.geo_stack);
         stack.clear();
         // Roots in reverse so that they pop in order.
@@ -796,7 +807,10 @@ impl Ui {
         for &r in roots.iter().rev() {
             stack.push(GeoItem {
                 node: r,
-                origin: [0.0, 0.0],
+                origin: [
+                    f64::from(self.safe_area.left),
+                    f64::from(self.safe_area.top),
+                ],
                 clip: full,
                 clip_logical: full_logical,
             });
@@ -1006,8 +1020,31 @@ impl Ui {
         // Draw lists, in tree order of slots (deterministic), sequentially: text glyphs go
         // through the atlas.
         let mut glyphs_deferred = false;
-        for &id in &dirty {
-            glyphs_deferred |= self.build_draw_list(id);
+        let budget = self.settings.mount_units_per_frame.max(1);
+        let mut mounted = 0_u32;
+        let mut mounts_deferred = 0_u32;
+        let limit = usize::try_from(budget)
+            .unwrap_or(usize::MAX)
+            .min(dirty.len());
+        for index in limit..dirty.len() {
+            if let Some(&id) = dirty.get(index).copied().as_ref() {
+                if let Some(d) = self.nodes.get_mut(id) {
+                    d.repaint = true;
+                }
+                mounts_deferred = mounts_deferred.saturating_add(1);
+            }
+        }
+        for index in 0..limit {
+            if let Some(&id) = dirty.get(index) {
+                glyphs_deferred |= self.build_draw_list(id);
+                mounted = mounted.saturating_add(1);
+            }
+        }
+        dirty.truncate(limit);
+        self.report.counters_mut().mounted = mounted;
+        self.report.counters_mut().mounts_deferred = mounts_deferred;
+        if mounts_deferred > 0 {
+            self.any_repaint = true;
         }
         if glyphs_deferred {
             // Ask for another frame: the deferred glyphs come next frame.

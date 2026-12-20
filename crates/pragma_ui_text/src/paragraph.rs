@@ -6,7 +6,9 @@ use core::ops::Range;
 use pragma_ui_core::geometry::{Size, Vec2};
 use pragma_ui_core::id::FontId;
 use pragma_ui_core::props::{TextAlign, TextOverflow, TextStyle, TextWrap};
+use unicode_bidi::BidiInfo;
 use unicode_linebreak::{BreakOpportunity, linebreaks};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::font::FontStore;
 use crate::shape::Shaper;
@@ -14,11 +16,92 @@ use crate::shape::Shaper;
 /// The longest text laid out, in bytes; the rest is cut with a warning by the caller
 /// (DECISIONS.md #42).
 pub const MAX_TEXT_BYTES: usize = 1 << 20;
+/// The maximum grapheme clusters accepted from untrusted text.
+pub const MAX_TEXT_CLUSTERS: usize = 64 << 10;
+
+/// One grapheme cluster itemized for shaping.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextItem {
+    /// Byte range in the paragraph.
+    pub bytes: Range<usize>,
+    /// Resolved font, if one exists.
+    pub font: Option<FontId>,
+    /// Bidi embedding level for the cluster.
+    pub bidi_level: u8,
+}
+
+/// A rich-text span with either text style overrides or an inline image.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum TextSpan {
+    /// Text over byte range with an optional style override.
+    Text {
+        /// Byte range in the source paragraph.
+        bytes: Range<usize>,
+        /// Style overrides; `None` keeps the paragraph style.
+        style: Option<TextStyle>,
+    },
+    /// An inline image at a byte range.
+    Image {
+        /// Byte range reserved for the inline image.
+        bytes: Range<usize>,
+        /// Decoded image id.
+        image: pragma_ui_core::id::ImageId,
+        /// Destination size in logical pixels.
+        size: pragma_ui_core::geometry::Size,
+    },
+}
+
+/// The result of sanitizing untrusted text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SanitizedText {
+    /// Text with unsafe control formatting removed.
+    pub text: String,
+    /// Whether text was truncated by the byte or cluster limit.
+    pub truncated: bool,
+}
+
+/// Sanitizes untrusted user text with bounded bytes and grapheme clusters.
+#[must_use]
+pub fn sanitize_text(text: &str) -> SanitizedText {
+    let mut out = String::new();
+    let mut truncated = text.len() > MAX_TEXT_BYTES;
+    let mut clusters = 0usize;
+    for cluster in text.grapheme_indices(true).take(MAX_TEXT_CLUSTERS) {
+        if out.len().saturating_add(cluster.1.len()) > MAX_TEXT_BYTES {
+            truncated = true;
+            break;
+        }
+        for c in cluster.1.chars() {
+            if c == '\n' || c == '\t' {
+                let _ = out.try_reserve(c.len_utf8());
+                out.push(c);
+            } else if c.is_control()
+                || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            {
+                truncated = true;
+            } else if c != '\r' {
+                let _ = out.try_reserve(c.len_utf8());
+                out.push(c);
+            }
+        }
+        clusters = clusters.saturating_add(1);
+    }
+    if text.grapheme_indices(true).count() > clusters {
+        truncated = true;
+    }
+    SanitizedText {
+        text: out,
+        truncated,
+    }
+}
 
 /// A glyph placed in a paragraph, in logical pixels relative to the paragraph's top-left.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 #[non_exhaustive]
 pub struct PositionedGlyph {
+    /// Font face for this glyph.
+    pub font: Option<FontId>,
     /// The glyph in the font.
     pub glyph: u16,
     /// The pen position plus the glyph's offset.
@@ -173,6 +256,121 @@ fn is_space(c: char) -> bool {
     c.is_whitespace()
 }
 
+/// Itemizes text into grapheme clusters with resolved fonts and bidi levels.
+#[must_use]
+pub fn itemize_text(fonts: &FontStore, preferred: Option<FontId>, text: &str) -> Vec<TextItem> {
+    let text = text
+        .get(..text.len().min(MAX_TEXT_BYTES))
+        .unwrap_or_default();
+    let bidi = BidiInfo::new(text, None);
+    let mut items = Vec::new();
+    let _ = items.try_reserve(text.grapheme_indices(true).count());
+    for (start, cluster) in text.grapheme_indices(true) {
+        let end = start.saturating_add(cluster.len());
+        let first = cluster
+            .chars()
+            .find(|c| !c.is_whitespace())
+            .or_else(|| cluster.chars().next());
+        let font = first.and_then(|c| fonts.resolve_for_char(preferred, c));
+        let level = bidi
+            .levels
+            .get(start)
+            .map_or(0, |bidi_level| bidi_level.number());
+        items.push(TextItem {
+            bytes: start..end,
+            font,
+            bidi_level: level,
+        });
+    }
+    items
+}
+
+/// Reorders itemized clusters to their visual order by reversing adjacent odd-level runs.
+#[must_use]
+pub fn reorder_text_items(items: &[TextItem]) -> Vec<TextItem> {
+    let mut out = items.to_vec();
+    let mut base = 0usize;
+    while base < out.len() {
+        let level = out.get(base).map_or(0, |item| item.bidi_level);
+        let mut end = base.saturating_add(1);
+        while end < out.len() && out.get(end).is_some_and(|item| item.bidi_level == level) {
+            end = end.saturating_add(1);
+        }
+        if level % 2 == 1
+            && let Some(run) = out.get_mut(base..end)
+        {
+            run.reverse();
+        }
+        base = end;
+    }
+    out
+}
+
+/// Adds a Unicode bidi isolate around text whose paragraph base level is RTL.
+#[must_use]
+pub fn bidi_isolate(text: &str) -> String {
+    let text = text
+        .get(..text.len().min(MAX_TEXT_BYTES))
+        .unwrap_or_default();
+    let bidi = BidiInfo::new(text, None);
+    let rtl = bidi
+        .paragraphs
+        .first()
+        .and_then(|paragraph| bidi.levels.get(paragraph.range.start))
+        .is_some_and(|level| level.is_rtl());
+    if !rtl {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    let _ = out.try_reserve(text.len().saturating_add(6));
+    out.push('\u{2067}');
+    out.push_str(text);
+    out.push('\u{2069}');
+    out
+}
+
+/// Splits a paragraph into bounded rich-text spans in source order.
+#[must_use]
+pub fn rich_text_spans(text: &str, spans: &[TextSpan]) -> Vec<TextSpan> {
+    let text_len = text.len().min(MAX_TEXT_BYTES);
+    let mut out = Vec::new();
+    let _ = out.try_reserve(spans.len().saturating_add(1));
+    let mut cursor = 0usize;
+    for span in spans {
+        let range = match span {
+            TextSpan::Text { bytes, .. } => bytes.clone(),
+            TextSpan::Image { bytes, .. } => bytes.clone(),
+        };
+        let start = range.start.min(text_len);
+        let end = range.end.min(text_len).max(start);
+        if start > cursor {
+            out.push(TextSpan::Text {
+                bytes: cursor..start,
+                style: None,
+            });
+        }
+        match span {
+            TextSpan::Text { style, .. } => out.push(TextSpan::Text {
+                bytes: start..end,
+                style: *style,
+            }),
+            TextSpan::Image { image, size, .. } => out.push(TextSpan::Image {
+                bytes: start..end,
+                image: *image,
+                size: *size,
+            }),
+        }
+        cursor = end;
+    }
+    if cursor < text_len {
+        out.push(TextSpan::Text {
+            bytes: cursor..text_len,
+            style: None,
+        });
+    }
+    out
+}
+
 /// Lays out `text` with `style`, wrapping at `max_width` logical pixels when the style wraps.
 /// Paragraphs are separated by `\n`. With no font in the store, the layout has the right line
 /// height and no glyphs.
@@ -202,7 +400,11 @@ pub fn layout_text(
         text
     };
     let max_width = max_width.filter(|w| w.is_finite()).map(|w| w.max(0.0));
-    let font = fonts.resolve(style.font);
+    let font = text
+        .chars()
+        .find(|&c| !c.is_whitespace())
+        .and_then(|c| fonts.resolve_for_char(style.font, c))
+        .or_else(|| fonts.resolve(style.font));
     let metrics = font.and_then(|f| fonts.metrics(f));
     let (ascent, descent) = metrics.map_or((size * 0.8, size * -0.2), |m| {
         (
@@ -396,6 +598,7 @@ fn push_line(
             last_cluster = Some(g.cluster);
         }
         out.glyphs.push(PositionedGlyph {
+            font: None,
             glyph: g.glyph,
             x: pen + g.x_offset,
             y: baseline - g.y_offset,
@@ -487,6 +690,7 @@ fn ellipsize(
             let cluster = out.glyphs.last().map_or(line.bytes.start, |g| g.cluster);
             for g in &ell.glyphs {
                 out.glyphs.push(PositionedGlyph {
+                    font: Some(font),
                     glyph: g.glyph,
                     x: pen + g.x_offset,
                     y: line.baseline - g.y_offset,
@@ -508,11 +712,90 @@ fn ellipsize(
 mod tests {
     use super::*;
     use crate::bundled;
+    use pragma_ui_core::id::UiId;
 
     fn setup() -> (FontStore, Shaper) {
         let mut fonts = FontStore::new();
         fonts.add(bundled::NOTO_SANS.to_vec(), 0).unwrap();
         (fonts, Shaper::new(1 << 20))
+    }
+
+    #[test]
+    fn sanitizes_controls_and_marks_truncation() {
+        let clean = sanitize_text("Hello\nЖЖ\tمرحبا\u{202e}");
+        assert_eq!(clean.text, "Hello\nЖЖ\tمرحبا");
+        assert!(clean.truncated);
+
+        let long = sanitize_text(&"a".repeat(MAX_TEXT_BYTES + 1));
+        assert!(long.truncated);
+        assert!(long.text.len() <= MAX_TEXT_BYTES);
+    }
+
+    #[test]
+    fn itemizes_graphemes_and_mixed_bidi() {
+        let (fonts, _) = setup();
+        let preferred = fonts.default_font();
+        let items = itemize_text(&fonts, preferred, "AЖ\u{0301} مرحبا");
+        assert!(!items.is_empty());
+        assert_eq!(items.first().map(|i| i.bytes.start), Some(0));
+        assert!(items.iter().any(|i| i.bidi_level == 1 || i.bidi_level == 2));
+        assert_eq!(
+            items.iter().map(|i| i.bytes.len()).sum::<usize>(),
+            "AЖ\u{0301} مرحبا".len()
+        );
+    }
+
+    #[test]
+    fn reorder_reverses_adjacent_odd_level_items() {
+        let items = [
+            TextItem {
+                bytes: 0..1,
+                font: None,
+                bidi_level: 1,
+            },
+            TextItem {
+                bytes: 1..2,
+                font: None,
+                bidi_level: 1,
+            },
+            TextItem {
+                bytes: 2..3,
+                font: None,
+                bidi_level: 0,
+            },
+        ];
+        let visual = reorder_text_items(&items);
+        assert_eq!(visual[0].bytes, 1..2);
+        assert_eq!(visual[1].bytes, 0..1);
+        assert_eq!(visual[2].bytes, 2..3);
+    }
+
+    #[test]
+    fn bidi_isolates_rtl_paragraphs_only() {
+        assert_eq!(bidi_isolate("Hello"), "Hello");
+        assert_eq!(bidi_isolate("مرحبا"), "\u{2067}مرحبا\u{2069}");
+    }
+
+    #[test]
+    fn rich_spans_fill_gaps_and_inline_image() {
+        let text = "Hello world";
+        let image = pragma_ui_core::id::ImageId::from_bits(1_u64 << 32 | 2);
+        let spans = rich_text_spans(
+            text,
+            &[
+                TextSpan::Text {
+                    bytes: 0..5,
+                    style: Some(TextStyle::default().with_size(20.0)),
+                },
+                TextSpan::Image {
+                    bytes: 5..6,
+                    image,
+                    size: pragma_ui_core::geometry::Size::new(16.0, 16.0),
+                },
+            ],
+        );
+        assert_eq!(spans.len(), 3);
+        assert!(matches!(&spans[1], TextSpan::Image { image: id, .. } if *id == image));
     }
 
     #[test]

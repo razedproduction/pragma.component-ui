@@ -33,6 +33,7 @@ mod immediate;
 mod input;
 mod node_api;
 mod nodes;
+pub mod reactive;
 mod resources;
 mod settings;
 mod stages;
@@ -46,6 +47,7 @@ pub use cx::Cx;
 pub use immediate::Im;
 pub use node_api::StylePropertyError;
 pub use nodes::{NodeStore, TextSelection};
+pub use reactive::{Effect, Memo, ReactiveDependency, Signal};
 pub use settings::UiSettings;
 pub use ui::Ui;
 
