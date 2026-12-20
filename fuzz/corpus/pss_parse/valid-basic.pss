@@ -1,0 +1,9 @@
+@pss 1;
+@theme dark { --accent: #e53935; }
+@when width < 720px {
+    .panel > button:hover {
+        --surface: var(--accent, #b71c1c);
+        background: var(--surface);
+        color: white;
+    }
+}

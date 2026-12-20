@@ -23,6 +23,7 @@ use crate::key::KeyPath;
 ///
 /// assert_eq!(WarningCode::HANDLER_PANICKED.to_string(), "UI0001");
 /// assert_eq!(WarningCode::HANDLER_PANICKED.number(), 1);
+/// assert_eq!(WarningCode::STYLE_DECLARATION_INVALID.to_string(), "UI0008");
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WarningCode(u16);
@@ -45,6 +46,8 @@ impl WarningCode {
     pub const DROP_PANICKED: Self = Self(6);
     /// The frame's input had non-finite or out-of-range values; they were replaced.
     pub const INPUT_SANITIZED: Self = Self(7);
+    /// A PSS declaration could not be applied to the typed style.
+    pub const STYLE_DECLARATION_INVALID: Self = Self(8);
 
     /// The number of the code.
     #[must_use]
@@ -155,6 +158,18 @@ pub enum WarningKind {
         /// The fields that were replaced.
         fields: Vec<&'static str>,
     },
+    /// A PSS declaration was unsupported or had an invalid value; its source location is in PSS
+    /// line and column coordinates.
+    StyleDeclarationInvalid {
+        /// The property name.
+        property: String,
+        /// The source value.
+        value: String,
+        /// One-based line in the stylesheet.
+        line: usize,
+        /// One-based column in the stylesheet.
+        column: usize,
+    },
 }
 
 impl WarningKind {
@@ -169,6 +184,7 @@ impl WarningKind {
             Self::EventBudgetExceeded { .. } => WarningCode::EVENT_BUDGET_EXCEEDED,
             Self::DropPanicked { .. } => WarningCode::DROP_PANICKED,
             Self::InputSanitized { .. } => WarningCode::INPUT_SANITIZED,
+            Self::StyleDeclarationInvalid { .. } => WarningCode::STYLE_DECLARATION_INVALID,
         }
     }
 }
@@ -195,6 +211,15 @@ impl fmt::Display for WarningKind {
             Self::InputSanitized { fields } => {
                 write!(f, "input sanitized: {}", fields.join(", "))
             }
+            Self::StyleDeclarationInvalid {
+                property,
+                value,
+                line,
+                column,
+            } => write!(
+                f,
+                "invalid PSS declaration `{property}: {value}` at {line}:{column}"
+            ),
         }
     }
 }

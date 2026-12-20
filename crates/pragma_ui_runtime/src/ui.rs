@@ -18,7 +18,7 @@ use crate::core::output::CursorIcon;
 use crate::core::output::{Consumed, OutputRequest, UiOutput};
 use crate::core::report::{SourceLocation, UiReport, UiWarning, WarningKind};
 use crate::core::texture::{ImageStore, UiTextures};
-use crate::core::tree::{DirtyFlags, NodeDesc, NodeTree};
+use crate::core::tree::{NodeDesc, NodeTree};
 use crate::cx::{Cx, Op, Stage};
 use crate::input::UserState;
 use crate::layout::Layout;
@@ -109,6 +109,12 @@ struct Pending {
 /// ```
 pub struct Ui {
     pub(crate) settings: UiSettings,
+    pub(crate) style_sheet: Option<std::sync::Arc<crate::style::StyleSheet>>,
+    pub(crate) style_theme: Option<String>,
+    pub(crate) style_input: Option<crate::style::InputModality>,
+    pub(crate) style_settings: Vec<String>,
+    pub(crate) registered_style_properties: crate::style::RegisteredPropertyRegistry,
+    pub(crate) style_sheet_dirty: bool,
     pub(crate) tree: NodeTree,
     pub(crate) behaviors: Vec<BehaviorList>,
     pub(crate) stage: Stage,
@@ -206,6 +212,12 @@ impl Ui {
         Ok(Self {
             tree: NodeTree::new(settings.limits),
             settings,
+            style_sheet: None,
+            style_theme: None,
+            style_input: None,
+            style_settings: Vec::new(),
+            registered_style_properties: crate::style::RegisteredPropertyRegistry::default(),
+            style_sheet_dirty: false,
             behaviors: Vec::new(),
             stage: Stage::default(),
             events: VecDeque::new(),
@@ -638,6 +650,9 @@ impl Ui {
         let scale = self.settings.scale_mode.scale(input.scale_factor);
         if input.viewport != self.viewport || scale.to_bits() != self.scale.to_bits() {
             self.layout_all = true;
+            if self.style_sheet.is_some() {
+                self.style_sheet_dirty = true;
+            }
             if scale.to_bits() != self.scale.to_bits() {
                 self.paint_all = true;
             }
@@ -658,6 +673,7 @@ impl Ui {
             && !self.geometry_dirty
             && !self.paint_all
             && !self.any_repaint
+            && !self.style_sheet_dirty
             && self.removed_bounds.is_empty();
 
         if !idle {
@@ -676,10 +692,12 @@ impl Ui {
                 // Focus changes made by the closure deliver their events now.
                 self.stage_events();
             }
-            // 4. Style, 5. layout, 6. animate (nothing yet), 7. paint.
+            // 4. Style, 5. animate registered properties, 6. resolve inherited animation values,
+            //    7. layout and paint.
             let styled = self.stage_style();
+            let animated = self.stage_animate();
+            let styled = styled.saturating_add(self.stage_style());
             let laid_out = self.stage_layout();
-            let animated = count(self.tree.visit_dirty(DirtyFlags::ANIMATE, |_| {}));
             let painted = self.stage_paint(pool);
             let text = self.text.atlas_counters();
             let shaped = self.text.take_shaped();
@@ -719,7 +737,12 @@ impl Ui {
         }
     }
 
-    fn warn_node(&mut self, node: NodeId, kind: WarningKind, location: Option<SourceLocation>) {
+    pub(crate) fn warn_node(
+        &mut self,
+        node: NodeId,
+        kind: WarningKind,
+        location: Option<SourceLocation>,
+    ) {
         let path = self.tree.key_path(node);
         let mut w = UiWarning::new(kind).with_node(node, path);
         w.location = location;
@@ -1144,8 +1167,4 @@ impl Ui {
         removed.clear();
         self.removed = removed;
     }
-}
-
-fn count(n: usize) -> u32 {
-    u32::try_from(n).unwrap_or(u32::MAX)
 }

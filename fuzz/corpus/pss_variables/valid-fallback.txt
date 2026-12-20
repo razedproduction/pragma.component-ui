@@ -1,0 +1,1 @@
+var(--primary, var(--secondary, #ffffff))

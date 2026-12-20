@@ -299,6 +299,26 @@ impl<'u> Im<'u> {
         let _ = self.ui.set_style(node, Arc::clone(rules));
     }
 
+    /// Assigns a PSS name selector (`#name`) to a node.
+    pub fn style_name(&mut self, node: NodeId, name: Option<&str>) {
+        let _ = self.ui.set_style_name(node, name);
+    }
+
+    /// Assigns a PSS element type selector to a node.
+    pub fn style_type(&mut self, node: NodeId, kind: Option<&str>) {
+        let _ = self.ui.set_style_type(node, kind);
+    }
+
+    /// Adds a PSS class selector to a node.
+    pub fn style_class(&mut self, node: NodeId, class: &str) {
+        let _ = self.ui.add_style_class(node, class);
+    }
+
+    /// Removes a PSS class selector from a node.
+    pub fn remove_style_class(&mut self, node: NodeId, class: &str) {
+        let _ = self.ui.remove_style_class(node, class);
+    }
+
     /// Sets a node's text (nothing happens when it is the same as before).
     pub fn text(&mut self, node: NodeId, text: &str) {
         let unchanged = self.ui.text(node) == Some(text);

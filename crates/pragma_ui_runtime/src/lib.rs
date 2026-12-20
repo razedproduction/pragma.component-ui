@@ -44,6 +44,7 @@ pub use behavior::{
 };
 pub use cx::Cx;
 pub use immediate::Im;
+pub use node_api::StylePropertyError;
 pub use nodes::{NodeStore, TextSelection};
 pub use settings::UiSettings;
 pub use ui::Ui;

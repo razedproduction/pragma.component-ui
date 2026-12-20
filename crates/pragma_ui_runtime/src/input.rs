@@ -80,6 +80,9 @@ impl Ui {
         if new != d.state {
             d.state = new;
             let _ = self.tree.mark_dirty(node, DirtyFlags::STYLE);
+            if self.style_sheet.is_some() {
+                self.style_sheet_dirty = true;
+            }
             // The caret is drawn only while focused.
             if flags.contains(StateFlags::FOCUSED) && d.selection.is_some() {
                 let _ = self.tree.mark_dirty(node, DirtyFlags::PAINT);

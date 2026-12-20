@@ -1,0 +1,29 @@
+[package]
+name = "pragma-ui-style-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+pragma_ui_style = { path = "../crates/pragma_ui_style" }
+
+[[bin]]
+name = "pss_parse"
+path = "fuzz_targets/pss_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pss_variables"
+path = "fuzz_targets/pss_variables.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]

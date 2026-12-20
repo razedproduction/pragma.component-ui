@@ -39,6 +39,38 @@
 //! assert!(!output.report.has_warnings());
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
+//!
+//! PSS can set a widget's base properties while Rust continues to supply typed styles:
+//!
+//! ```
+//! use std::cell::Cell;
+//! use std::sync::Arc;
+//! use pragma_ui::prelude::*;
+//! use pragma_ui::core::length::Length;
+//!
+//! let pool = ThreadPool::new(PoolConfig::default().with_workers(1))?;
+//! let mut ui = Ui::new(UiSettings::default())?;
+//! ui.reload_style_sheet(
+//!     "@pss 1; .warning { background: #e53935; } .warning:hover { background: #b71c1c; }",
+//! )?;
+//! let rust_style = Arc::new(StyleRules::new(Style::new().padding(8.0)));
+//! let node = Cell::new(None);
+//! let input = UiInput::new(0.0, Size::new(640.0, 480.0));
+//! {
+//!     let _output = ui.frame_with(&pool, &input, |im| {
+//!         let button = im.node();
+//!         im.style(button, &rust_style);
+//!         im.style_type(button, Some("button"));
+//!         im.style_class(button, "warning");
+//!         im.state(button, StateFlags::HOVERED, true);
+//!         node.set(Some(button));
+//!     })?;
+//! }
+//! let button = ui.style(node.get().unwrap()).unwrap();
+//! assert_eq!(button.base.visual.background, Color::rgb(183, 28, 28));
+//! assert_eq!(button.base.layout.padding.top, Length::Px(8.0));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 #![forbid(unsafe_code)]
 
 pub use pragma_ui_runtime::core::{UiError, pragma_core};

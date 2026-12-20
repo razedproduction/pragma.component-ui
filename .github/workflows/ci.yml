@@ -185,6 +185,27 @@ jobs:
       - run: cargo +1.88 test --workspace --all-features --all-targets
       - run: cargo +1.88 test --workspace --all-features --doc
 
+  pss-fuzz:
+    name: Bounded PSS fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install nightly --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - name: Install cargo-fuzz
+        run: cargo +nightly install cargo-fuzz --locked
+      - name: Fuzz stylesheet parsing
+        run: cargo +nightly fuzz run pss_parse -- -max_total_time=30 -max_len=16384
+      - name: Fuzz variable resolution
+        run: cargo +nightly fuzz run pss_variables -- -max_total_time=30 -max_len=16384
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: pss-fuzz-artifacts
+          path: fuzz/artifacts/
+          if-no-files-found: ignore
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest

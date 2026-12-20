@@ -961,6 +961,7 @@ name = "pragma_ui_style"
 version = "0.0.1"
 dependencies = [
  "pragma_ui_core",
+ "proptest",
 ]
 
 [[package]]

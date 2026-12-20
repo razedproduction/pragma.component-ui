@@ -150,6 +150,30 @@ impl MeasureCache {
 #[derive(Debug, Default)]
 pub(crate) struct NodeData {
     pub(crate) owner: Option<NodeId>,
+    /// Optional PSS name selector (`#name`).
+    pub(crate) style_name: Option<String>,
+    /// Optional PSS element type overriding the generic node kind.
+    pub(crate) style_type: Option<String>,
+    /// PSS class selectors (`.class`).
+    pub(crate) style_classes: Vec<String>,
+    /// Typed values of registered PSS custom properties for this node.
+    pub(crate) registered_style_values: crate::style::RegisteredPropertyValues,
+    /// Final unanimated registered-property values from the cascade.
+    pub(crate) registered_style_targets: crate::style::RegisteredPropertyValues,
+    /// Typed Rust overrides for registered PSS custom properties.
+    pub(crate) registered_style_overrides: crate::style::RegisteredPropertyValues,
+    /// Highest-priority user-origin paint properties, such as accessibility contrast colors.
+    pub(crate) user_style_override: crate::style::StylePatch,
+    /// Cascaded variables used when resolving this node's keyframe values.
+    pub(crate) keyframe_variables: crate::style::StyleVariables,
+    /// Validated PSS transitions available to the animate stage.
+    pub(crate) style_transitions: Vec<crate::style::StyleTransition>,
+    /// Currently running registered-property transitions.
+    pub(crate) active_style_transitions: Vec<ActiveStyleTransition>,
+    /// Currently matched one-pass `@keyframes` animation, retained for its final fill value.
+    pub(crate) keyframe_animation: Option<ActiveKeyframeAnimation>,
+    /// Style assigned by Rust, kept as the baseline under stylesheet declarations.
+    pub(crate) inline_rules: Option<Arc<StyleRules>>,
     pub(crate) rules: Option<Arc<StyleRules>>,
     pub(crate) state: StateFlags,
     pub(crate) visual: Visual,
@@ -169,6 +193,17 @@ pub(crate) struct NodeData {
     pub(crate) im_key: Option<(u64, u64, u32)>,
     pub(crate) im_seen: u64,
     pub(crate) im_seen_paint: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ActiveStyleTransition {
+    pub(crate) transition: crate::style::RegisteredPropertyTransition,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ActiveKeyframeAnimation {
+    pub(crate) spec: crate::style::StyleAnimationSpec,
+    pub(crate) start_time: f64,
 }
 
 impl NodeData {
