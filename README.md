@@ -146,7 +146,8 @@ The same rules as pragma.core, checked in CI on every PR:
   FreeType, HarfBuzz and fontconfig bindings are banned by name.
 - **No panics in the library.** `unwrap`/`expect`/`panic!`/unchecked indexing are denied by lints;
   failures are typed `#[non_exhaustive]` errors or reported degradations.
-- **No `unsafe`.** `#![forbid(unsafe_code)]` in every crate ([DECISIONS #6](DECISIONS.md)).
+- **No `unsafe`.** `#![forbid(unsafe_code)]` in every crate ([DECISIONS #6](DECISIONS.md)). The only
+  `unsafe` is a counting test allocator, budgeted in `layers.toml` (#57).
 - **Layered.** Crates depend only on lower layers (`layers.toml`).
 
 ## Platforms
