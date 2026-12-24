@@ -3,7 +3,7 @@
 The principle, as in pragma.core, pragma.component-ecs, pragma.component-rhi and the renderer:
 **a vertical slice before breadth**. From M1 on, a headless example (`ui_sim`) runs whole frames
 on synthetic input with a per-frame mesh hash, and every later milestone is verified on it; from
-M6 it is also drawn through the renderer bridge on software adapters (WARP, lavapipe) against
+M6 it is also drawn through the renderer bridge on a software adapter (lavapipe) against
 golden hashes.
 
 Legend: ✅ done · 🚧 in progress · 📋 planned
@@ -176,7 +176,7 @@ the immediate facade (DECISIONS #56).
 - [ ] World panels: roots rendered to textures, input from ray hits, `pointer_from_ray`
 - [ ] `examples/` workspace with `winit` and a bundled open font: real input, IME, DPI changes,
       resize (DECISIONS #36)
-- [ ] Golden images on WARP and lavapipe in CI
+- [ ] Golden images on lavapipe in CI (WARP cannot run native Vulkan, DECISIONS #71)
 
 ## M7 — Tools, accessibility, localization (0.7.0)
 
@@ -249,7 +249,7 @@ earlier; the milestone stays open until its remaining items land.
 **U4b (E2) — from M6**
 - [x] `pragma_ui_renderer`: `UiMesh` to the renderer's UI path, atlas pages by UI texture
       commands with dirty-rectangle updates, unchanged frames not re-sent (DECISIONS #63); the
-      gallery rendered on WARP and lavapipe (`ui_gallery_gpu`)
+      gallery rendered on lavapipe (`ui_gallery_gpu`; on WARP too until DECISIONS #71)
 
 **U5 (E3) — from M7 and M6** ✅ (DECISIONS #64–#68)
 - [x] Tree with lazy children, virtualized list, menu bar and context menu (and a combo)
@@ -259,8 +259,147 @@ earlier; the milestone stays open until its remaining items land.
 - [x] Docking within a root: splits and tabs, tabs dragged between docks, the layout as data
 - [x] Viewport nodes from M6: a renderer texture inside the UI, input forwarded to its owner in
       the texture's pixels, pointer capture, hover and focus
-- [x] `editor_mock` and `editor_mock_gpu` (WARP, lavapipe): a mock editor and a scripted session
+- [x] `editor_mock` and `editor_mock_gpu` (lavapipe): a mock editor and a scripted session
       (CI artifact `ui-e3-media`)
+
+## Review records
+
+### Native Vulkan (DECISIONS #71)
+
+**Commits:** branch `codex/ui-native-renderer`, everything after `c6692d1`.
+
+**API impact.** None in signatures: `UiBridge`, `BridgeReport`, `BridgeError` and the core crates are
+unchanged. One rule changed: after a lost device the bridge is told nothing, and
+`UiBridge::invalidate` is for another renderer only (calling it after `Renderer::recover` leaks the
+restored pages). The examples lose `--adapter warp`.
+
+**What consumers do.** Pin the renderer at the revision this repository pins, turn on its `native`
+feature, open the device with `Instance::try_new(&desc, Provider::Native)`, and add
+pragma.component-rhi to `allow-git`.
+
+**Checks run** (Linux, 4 cores): fmt, clippy, tests and docs of the workspace with all features;
+the same tests on 1.88; every feature alone; `cargo deny`; the audit with the new graph check, which
+rejects the old lock file. On lavapipe (Mesa llvmpipe) through native Vulkan under the validation
+layer 1.3.275 with synchronization checks: `tests/gpu.rs` and both examples, no message. The steps of
+the new CI jobs were run by hand; the workflow itself has not run, since it starts on pull requests
+and on `main` only.
+
+**Pictures** (before: `0c6a5d81` through wgpu on lavapipe; every frame of both sessions):
+
+| | frames | equal | pixels that differ, at most per frame | largest step |
+|---|---|---|---|---|
+| `ui_gallery_gpu`, 1 and 4 workers | 134 | 42 | 2 | 1 of 255 |
+| `editor_mock_gpu`, 1 and 4 workers | 338 | 4 | 6 | 1 of 255 |
+
+The provider is not the cause: the new renderer through wgpu and through native Vulkan gives the same
+bytes in all 472 frames. What changed is the renderer, whose shaders are now compiled from Slang;
+the pixels sampled lie on the anti-aliased rims of rounded corners, where a last-bit difference in
+the arithmetic crosses a rounding step. Nothing to fix in the UI. Counters (frames sent, pages,
+bytes, batches) are the same, and so is the distance to the software rasterizer (0.942 and 1.847 of
+255 on average).
+
+| Checked | Where |
+|---|---|
+| texture pages: create, partial update, resize, removal | `tests/gpu.rs` `texture_pages_live_and_die` |
+| scissor, blending, sRGB | `tests/gpu.rs` `scissor_blending_and_srgb` |
+| text | both examples, every frame against the software rasterizer |
+| atlases and meshes after a simulated device loss | `tests/gpu.rs` `a_lost_device_comes_back`; both examples lose the device in frame 86 of the second run, whose pixels equal the first run's |
+
+**CPU cost** (lavapipe, 4 runs each, alternating, nothing else running; medians per frame):
+
+| | bridge before | bridge after | apply and render before | after |
+|---|---|---|---|---|
+| gallery | 143–150 µs | 146–148 µs | 353–408 µs | 268–298 µs |
+| mock editor | 415–433 µs | 415–426 µs | 653–760 µs | 527–569 µs |
+
+The bridge costs the same; its code did not change. The longest `render` of the mock grew from about
+7 ms to about 23 ms: it is the first frame of a run, never a later one.
+
+**CI time.** WARP took 590 s, 383 s of it the mock. Rendering and reading back a frame took about
+0.44 s on WARP against 0.025 s on lavapipe, and every frame is drawn twice; both examples were also
+built with link-time optimization in one job. There is a job per example now. Measured here: 77 s for a
+clean build, 21 s for the validated gallery and 63 s for the validated mock, so each job should
+stay under four minutes. Building without link-time optimization was tried and dropped: the software
+rasterizer gets five times slower.
+
+**Gaps**
+
+- Nothing is drawn on Windows in CI, and the Direct3D 12 path is not covered anywhere.
+- No real GPU yet: every picture above is lavapipe's.
+- naga is still in the tree. `pragma_rhi` depends on it unconditionally; removing it needs a feature
+  there.
+- Only an offscreen surface was drawn to; windows are the engine's to check.
+
+**Open questions**
+
+| Question | Proposed answer |
+|---|---|
+| `UiRenderer::apply_pages` in the renderer takes the queued page commands and returns at the first device loss, so the rest would be lost (found by reading, not reproduced) | fix it there: put the unprocessed commands back, and update the CPU copy before the upload |
+| UI pages are now kept twice on the CPU, by the UI and by the renderer | an opt-out per page in the renderer, for owners who can resend; not needed before a real memory budget is missed |
+| naga in the default graph | a default-on `validate` feature in `pragma_rhi` that a release build can turn off |
+| CI on a real Windows Vulkan driver | not now: accept by hand below, as the renderer does |
+
+#### Acceptance on the GTX 650 under Windows
+
+- [ ] Open. It needs an NVIDIA driver with Vulkan 1.2. PowerShell, from a checkout of the branch;
+      about 10 minutes at most, most of it the first build:
+
+```powershell
+cargo build --release -p pragma_ui_renderer --examples
+$env:PRAGMA_UI_GPU = "GTX 650"
+cargo test --release -p pragma_ui_renderer --test gpu
+cargo run --release -p pragma_ui_renderer --example ui_gallery_gpu -- --adapter "GTX 650" --size 1920x1080 --out target/gtx650/gallery
+cargo run --release -p pragma_ui_renderer --example editor_mock_gpu -- --adapter "GTX 650" --size 1920x1080 --out target/gtx650/mock
+```
+
+Every command has to end without an error. Then look at the 1920 by 1080 pictures in
+`target/gtx650/gallery/GTX_650` and `target/gtx650/mock/GTX_650` (`compare_*.png`: the renderer, the
+software rasterizer, their difference times four), and keep the `time:` lines. With the Vulkan SDK
+installed, the same two examples with `--validation` instead of `--out …` must print no message.
+
+#### What the consumers change
+
+Read at pragma.component-editor `6c619417` and pragma.engine `d156a986`; neither was changed. A
+scratch copy of the engine with the pins below compiles, all targets, **without a change to its
+code**, and its tests pass, all of them on the null backend. That is the trap: see the first risk.
+
+**pragma.component-editor.** Only the pin of `pragma_ui` in `Cargo.toml` and the lock file. It does not
+know the renderer.
+
+**pragma.engine**, pins, all in one commit:
+
+- `pragma_renderer`: `0c6a5d81` → `fc9af58c157786f5eaf1a283ee4c2f840b24f3e6`, features `3d`, `2d`
+  and `native`.
+- `pragma_rhi`: `"1.0.0"` from crates.io → git `9deafd4d059f5ce30651aab5b105dde17ace40d1` with
+  `default-features = false, features = ["native"]`. Its default features bring wgpu back, which then
+  conflicts over the version of naga.
+- `pragma_ui`, `pragma_ui_renderer` and `pragma_editor`: the merges of this branch and of the
+  editor's own pin. `pragma_math` stays.
+- `deny.toml`: pragma.component-rhi in `allow-git`.
+
+**pragma.engine**, code:
+
+- `crates/pragma_engine_renderer/src/lib.rs`, the `RenderBackend::Window` arm:
+  `Instance::new` with `VULKAN | DX12` → `Instance::try_new(&desc, Provider::Native)`, and
+  `adapters` → `try_adapters`, with `ProviderError` in `RenderModuleError`.
+- `crates/pragma_engine/examples/clear.rs`: the same two calls.
+- `crates/pragma_engine_ui`: nothing; it never calls `UiBridge::invalidate`, which is now right.
+- `crates/pragma-editor`, `crates/sandbox`: nothing in their calls. Hashes of captures change by the
+  steps described above.
+- CI: every WARP step and the job `win32-warp` go; Windows can no longer open a window there.
+
+**Risky steps**, the worst first:
+
+1. `Instance::new` does not know the native provider. Left as it is, everything compiles, the tests
+   on the null backend pass, and the window fails at the start with `NoAdapter`.
+2. A native surface reports `Outdated` from every `acquire_frame` until its size is the window's,
+   where wgpu showed a scaled picture (RHI `docs/migration-2.0.md`, L-33). The renderer handles it;
+   `clear.rs` drives the surface itself and has to configure again with
+   `SurfaceCapabilities::current_size`. Check resizing and minimizing by hand.
+3. `PresentMode::Mailbox` (without vsync) is not offered by every Vulkan driver; check the fallback.
+4. The engine never calls `Renderer::recover`: a lost device ends the program, as before. When it
+   does, it must not call `UiBridge::invalidate`.
+5. The Windows build of the engine loses its only automatic run with a window.
 
 ## Out of scope
 

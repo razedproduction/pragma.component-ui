@@ -563,7 +563,8 @@ impl Ui {
     }
 
     /// Marks every node for repainting, so the next frame's mesh is complete and fully damaged
-    /// (DECISIONS.md #52): after the renderer lost its device, or when attached to a new one.
+    /// (DECISIONS.md #52): when attached to a new renderer. `pragma_renderer` restores the pages
+    /// after a lost device by itself (DECISIONS.md #71).
     pub fn invalidate_output(&mut self) {
         self.paint_all = true;
         self.text.mark_all_dirty();

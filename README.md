@@ -25,7 +25,7 @@ core's pool and frame graph, so one engine has one scheduler.
 |---|---|---|
 | [pragma.core](https://github.com/razedproduction/pragma.core) | [`pragma_core`](https://crates.io/crates/pragma_core) | Threads, jobs, the frame graph, async tasks |
 | [pragma.component-ecs](https://github.com/razedproduction/pragma.component-ecs) | [`pragma_ecs`](https://crates.io/crates/pragma_ecs) | Entity Component System: systems run as frame-graph tasks |
-| [pragma.component-rhi](https://github.com/razedproduction/pragma.component-rhi) | [`pragma_rhi`](https://crates.io/crates/pragma_rhi) | Render Hardware Interface (Vulkan, D3D12 via wgpu) |
+| [pragma.component-rhi](https://github.com/razedproduction/pragma.component-rhi) | [`pragma_rhi`](https://crates.io/crates/pragma_rhi) | Render Hardware Interface (native Vulkan; wgpu optional, not used here) |
 | [pragma.component-renderer](https://github.com/razedproduction/pragma.component-renderer) | `pragma_renderer` | 3D and 2D renderer |
 | [pragma.component-audio](https://github.com/razedproduction/pragma.component-audio) | `pragma_audio` | Spatial audio: mixer, HRTF, occlusion, reflections, pathing |
 | **pragma.component-ui** (this repository) | `pragma_ui` | UI for games and tools: tree, reactive state, styles, layout, text, widgets |
@@ -50,13 +50,19 @@ The renderer bridge `pragma_ui_renderer` (U4b) hands the output to
 [pragma_renderer](https://github.com/razedproduction/pragma.component-renderer)'s UI path:
 `UiBridge::update` records the texture pages (created once, then only their dirty rectangles)
 and the frame (only when it changed) as renderer commands. `ui_gallery_gpu` draws the same
-gallery and session through the real renderer on an offscreen surface — WARP on Windows, lavapipe
-on Linux in CI, uploaded as the `ui-u4b-media` artifact — and compares every frame with the
-software rasterizer:
+gallery and session through the real renderer on an offscreen surface — native Vulkan, lavapipe
+under the validation layer in CI, uploaded as the `ui-u4b-media` artifact — and compares every
+frame with the software rasterizer:
 
 ```text
 cargo run --release -p pragma_ui_renderer --example ui_gallery_gpu -- --adapter lavapipe --out target/ui-u4b
 ```
+
+`--adapter any` takes the first Vulkan 1.2 device, a discrete GPU before others, and
+`--adapter <part of its name>` a certain one; without the option the renderer's null backend
+checks the mesh hashes only. `--size 1920x1080` sets the size, `--validation` runs under the
+Khronos validation layer with synchronization checks and fails on any message. WARP has no Vulkan,
+so Windows needs a GPU with a Vulkan driver (DECISIONS #71).
 
 The editor shell (U5) adds a menu bar and context menus in an overlay, a virtualized list, a tree
 with lazy children, a property grid over the UI's own `Inspect` protocol (edits come back as
