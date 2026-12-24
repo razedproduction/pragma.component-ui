@@ -109,10 +109,6 @@ jobs:
             gif: fps=15,scale=960:-1:flags=lanczos
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      # Two short programs: the time of link-time optimization is not won back.
-      CARGO_PROFILE_RELEASE_LTO: "off"
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@v4
       - run: rustup show
