@@ -4,7 +4,7 @@ use core::f32::consts::{FRAC_PI_2, PI};
 use core::ops::Range;
 
 use pragma_ui_core::color::Color;
-use pragma_ui_core::draw::{Border, DrawCmd, DrawList, GlyphQuad};
+use pragma_ui_core::draw::{Border, DrawCmd, DrawList, GlyphQuad, GradientAxis};
 use pragma_ui_core::geometry::{Corners, Edges, Rect, Size, Vec2};
 use pragma_ui_core::id::ImageId;
 use pragma_ui_core::mesh::{BatchKind, TextureRef, UiVertex};
@@ -151,6 +151,28 @@ pub fn tessellate(list: &DrawList, tolerance: f32, out: &mut NodeMesh) {
                 fill,
                 border,
             } => rounded_rect(out, &mut scratch, *rect, *radii, *fill, *border, tolerance),
+            DrawCmd::LinearGradient {
+                rect,
+                start,
+                end,
+                axis,
+            } => linear_gradient(out, *rect, *start, *end, *axis),
+            DrawCmd::Shadow {
+                rect,
+                radii,
+                color,
+                offset,
+                blur,
+            } => shadow(
+                out,
+                &mut scratch,
+                *rect,
+                *radii,
+                *color,
+                *offset,
+                *blur,
+                tolerance,
+            ),
             DrawCmd::Image {
                 rect,
                 image,
@@ -177,6 +199,13 @@ pub fn tessellate(list: &DrawList, tolerance: f32, out: &mut NodeMesh) {
                     .get(quads.start as usize..quads.end as usize)
                     .unwrap_or_default();
                 glyphs(out, *page, *color, quads);
+            }
+            DrawCmd::MsdfGlyphs { page, color, quads } => {
+                let quads = list
+                    .quads()
+                    .get(quads.start as usize..quads.end as usize)
+                    .unwrap_or_default();
+                msdf_glyphs(out, *page, *color, quads);
             }
             DrawCmd::Polygon { points, color } => {
                 let pts = list
@@ -459,6 +488,102 @@ fn rounded_rect(
     out.end();
 }
 
+fn linear_gradient(out: &mut NodeMesh, rect: Rect, start: Color, end: Color, axis: GradientAxis) {
+    let Some(rect) = sane(rect) else {
+        return;
+    };
+    out.begin(TextureRef::None, BatchKind::Solid);
+    let start = start.to_premultiplied();
+    let end = end.to_premultiplied();
+    let top_left = match axis {
+        GradientAxis::Horizontal => start,
+        GradientAxis::Vertical => start,
+        _ => start,
+    };
+    let top_right = match axis {
+        GradientAxis::Horizontal => end,
+        GradientAxis::Vertical => start,
+        _ => start,
+    };
+    let bottom_right = end;
+    let bottom_left = match axis {
+        GradientAxis::Horizontal => start,
+        GradientAxis::Vertical => end,
+        _ => start,
+    };
+    let a = out.vertex(rect.min, Vec2::ZERO, top_left, UiVertex::SOLID);
+    let b = out.vertex(
+        Vec2::new(rect.max.x, rect.min.y),
+        Vec2::ZERO,
+        top_right,
+        UiVertex::SOLID,
+    );
+    let c = out.vertex(rect.max, Vec2::ZERO, bottom_right, UiVertex::SOLID);
+    let d = out.vertex(
+        Vec2::new(rect.min.x, rect.max.y),
+        Vec2::ZERO,
+        bottom_left,
+        UiVertex::SOLID,
+    );
+    out.quad(a, b, c, d);
+    out.end();
+}
+
+#[allow(clippy::too_many_arguments)]
+fn shadow(
+    out: &mut NodeMesh,
+    scratch: &mut Scratch,
+    rect: Rect,
+    radii: Corners<f32>,
+    color: Color,
+    offset: Vec2,
+    blur: f32,
+    tolerance: f32,
+) {
+    let Some(rect) = sane(rect) else {
+        return;
+    };
+    let offset = Vec2::new(
+        if offset.x.is_finite() { offset.x } else { 0.0 },
+        if offset.y.is_finite() { offset.y } else { 0.0 },
+    );
+    let blur = if blur.is_finite() { blur.max(0.0) } else { 0.0 };
+    let steps = if blur <= 0.0 {
+        1_u32
+    } else {
+        libm::ceilf(blur).clamp(1.0, 16.0) as u32
+    };
+    for i in 1..=steps {
+        let t = i as f32 / steps as f32;
+        let expansion = blur * t;
+        let alpha =
+            libm::roundf(f32::from(color.a) * (1.0 - t) / t.max(1.0)).clamp(0.0, 255.0) as u8;
+        let expansion_vec = Vec2::new(expansion, expansion);
+        let expanded = Rect::new(
+            rect.min - expansion_vec + offset,
+            rect.max + expansion_vec + offset,
+        );
+        let expanded_radii = Corners::all(
+            radii
+                .top_left
+                .max(radii.top_right)
+                .max(radii.bottom_right)
+                .max(radii.bottom_left)
+                + expansion,
+        );
+        let layer = Color::rgba(color.r, color.g, color.b, alpha);
+        rounded_rect(
+            out,
+            scratch,
+            expanded,
+            expanded_radii,
+            layer,
+            None,
+            tolerance,
+        );
+    }
+}
+
 fn textured_quad(out: &mut NodeMesh, r: Rect, uv: Rect, color: [u8; 4], kind: u8) {
     let a = out.vertex(r.min, uv.min, color, kind);
     let b = out.vertex(
@@ -576,6 +701,20 @@ fn glyphs(out: &mut NodeMesh, page: u32, color: Color, quads: &[GlyphQuad]) {
     for q in quads {
         if let Some(r) = sane(q.rect) {
             textured_quad(out, r, q.uv, color, UiVertex::COVERAGE);
+        }
+    }
+    out.end();
+}
+
+fn msdf_glyphs(out: &mut NodeMesh, page: u32, color: Color, quads: &[GlyphQuad]) {
+    if quads.is_empty() || color.a == 0 {
+        return;
+    }
+    let color = color.to_premultiplied();
+    out.begin(TextureRef::Atlas(page), BatchKind::Msdf);
+    for q in quads {
+        if let Some(r) = sane(q.rect) {
+            textured_quad(out, r, q.uv, color, UiVertex::IMAGE);
         }
     }
     out.end();
@@ -721,6 +860,29 @@ mod tests {
         tessellate(&list, 0.25, &mut m);
         assert!((coverage(&m) - 5000.0).abs() < 1.0, "{}", coverage(&m));
         assert_eq!(m.batches().len(), 1);
+    }
+
+    #[test]
+    fn gradient_and_shadow_are_tessellated() {
+        let mut list = DrawList::new();
+        list.linear_gradient(
+            Rect::new(Vec2::ZERO, Vec2::new(100.0, 20.0)),
+            Color::rgb(255, 0, 0),
+            Color::rgb(0, 0, 255),
+            GradientAxis::Horizontal,
+        );
+        list.shadow(
+            Rect::new(Vec2::new(10.0, 10.0), Vec2::new(50.0, 30.0)),
+            Corners::all(4.0),
+            Color::BLACK,
+            Vec2::new(2.0, 3.0),
+            6.0,
+        );
+        let mut m = NodeMesh::new();
+        tessellate(&list, 0.25, &mut m);
+        assert!(!m.is_empty());
+        assert!(m.vertices().len() >= 8);
+        assert!(m.bounds().is_some());
     }
 
     #[test]

@@ -43,12 +43,14 @@ pragma_renderer = { git = "https://github.com/razedproduction/pragma.component-r
 thiserror = "2.0.21"
 # Transcendental functions identical on every platform (DECISIONS.md #53).
 libm = "0.2.16"
+tracing = "0.1"
 # Text (DECISIONS.md #19, #60, #62): shaping with HarfRust (the HarfBuzz project's pure-Rust
 # port; its `read-fonts` model also gives metrics and outlines), UAX #14 line breaking and
 # UAX #29 graphemes for editing.
 harfrust = { version = "0.16.2", default-features = false, features = ["std"] }
 unicode-linebreak = "0.1.5"
 unicode-segmentation = "1.14.0"
+unicode-bidi = "0.3.18"
 
 # Development only: property tests against naive oracles (CONTRIBUTING.md, module contract).
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }

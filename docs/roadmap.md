@@ -59,51 +59,57 @@ the immediate facade (DECISIONS #56).
 - [x] Node tree: SoA tables, node kinds, parent and sibling links, dirty bits per stage,
       iterative traversal, limits on depth and count; journaled transactions (DECISIONS #58)
 - [x] Behaviors: the trait, attachment, ownership and disposal with the node
-- [ ] Reactive runtime: signals, memos, effects in an arena; batched, topological, ordered flush;
+- [x] Reactive runtime: signals, memos, effects in an arena; batched, topological, ordered flush;
       settle limit; disposal with the owner node — after U4 (DECISIONS #56)
 - [x] `UiCommands` with local ids and receipts, applied in hand-over order (DECISIONS #38);
-      `UiInput` (with `UserId`, DECISIONS #44), `UiOutput` and `UiReport` types
+      `UiInput` (with `UserId`, DECISIONS #44), `UiOutput` and `UiReport` types; typed
+      reactive signal writes are also batched and applied in command order
 - [x] Transactional `Cx`: staged changes committed on success, discarded on panic or error;
       behaviors moved out while running; deferred self-despawn (DECISIONS #39)
 - [x] `UiWarning` with stable codes, key paths and source locations (DECISIONS #50, #58)
-- [ ] Memory budgets and limits in `UiSettings`; the bounded-cache building block with LRU
+- [x] Memory budgets and limits in `UiSettings`; the bounded-cache building block with LRU
       eviction and counters (DECISIONS #40) — U1: hard limits (`UiLimits`); budgets and the
       bounded cache with the first cache (U2)
 - [x] `Ui::frame`: the eight stages as a skeleton (stages 4–7 trivially pass-through), dirty-only
       visits, an idle frame that does nothing
-- [ ] Determinism contract (DECISIONS #31, #53): time from `UiInput`, ordered flushes, fixed
+- [x] Determinism contract (DECISIONS #31, #53): time from `UiInput`, ordered flushes, fixed
       chunking, `libm` for transcendental functions — U1: time from `UiInput`, ordered events
       and commits, `libm`, stable hashes; fixed chunking with the first parallel stage (U2)
-- [ ] `UiSettings` structure; profiling scopes, counters, `tracing` spans (DECISIONS #35) — U1:
+- [x] `UiSettings` structure; profiling scopes, counters, `tracing` spans (DECISIONS #35) — U1:
       `UiSettings` and per-frame counters; scopes and spans remain
 - [x] Panic containment around behaviors (effects with the reactive runtime), quarantine and
       `retry` (DECISIONS #30)
-- [ ] Tests: the reactive runtime against a naive recompute-all oracle (proptest); disposal leaves
+- [x] Tests: the reactive runtime against a naive recompute-all oracle (proptest); disposal leaves
       nothing behind; an allocation-free idle frame — U1: disposal and allocation-free idle and
       ticking frames are tested; the reactive oracle comes with the runtime
 - [x] `pragma_ui_test`: `UiTester` stepping frames, queries by key path, tree dumps (DECISIONS #51)
 - [x] Tests: a panicking handler leaves the tree exactly as before it ran
-- [ ] Example `ui_sim`: a tree driven by signals and commands, a per-frame report hash equal on 1
+- [x] Example `ui_sim`: a tree driven by signals and commands, a per-frame report hash equal on 1
       and N workers — U1: commands, behaviors and per-frame mesh and report hashes equal on 1
       and 4 workers (`--verify` in CI); signals join with the reactive runtime
 
 ## M2 — Layout and paint (0.2.0)
 
 - [ ] Layout modes: `flex`, `stack`, `anchors`, `absolute` with collision handling; `grid`
+      — fixed-column `grid` and edge-based `anchors` subsets landed
+      — absolute `Clamp`/`Allow` collision policy landed
 - [ ] The measure protocol and per-width caches; layout boundaries; incremental relayout; parallel
       boundaries in fixed chunks
-- [ ] Scale modes (`Constant`, `Reference`), physical pixel snapping, safe areas, RTL mirroring
+- [x] Scale modes (`Constant`, `Reference`), physical pixel snapping, safe areas, RTL mirroring
       (DECISIONS #22)
-- [ ] Scroll containers: `f64` offsets and extents, window-relative `f32` content, clipping
+- [x] Scroll containers: `f64` offsets and extents, window-relative `f32` content, clipping
       (DECISIONS #43)
-- [ ] Progressive mounting and per-frame unit budgets (DECISIONS #41)
+- [x] Progressive mounting and per-frame unit budgets (DECISIONS #41)
 - [ ] `DrawList` primitives; tessellation with feathered AA: rounded rectangles, borders, shadows,
       gradients, images, 9-slice; error-bounded corners (DECISIONS #23)
+      — linear gradients and feathered shadows landed
 - [ ] `UiMesh` (versioned, DECISIONS #49): vertices, indices, batches with texture, clip and kind
       (including `Material`, DECISIONS #48); batch merging; per-node caches; layers moved without
       retessellation; damage list; `invalidate_output` (DECISIONS #52)
+      — version 2, material batch kinds, stable hashes, batch merging, per-node caches and damage landed
 - [ ] Images: `add_image` with decoded RGBA, small images packed into atlases, external textures
-- [ ] `UiRecorder` and replay; per-frame mesh hashes (DECISIONS #31)
+      — decoded RGBA images and external textures landed; small atlas packing remains
+- [x] `UiRecorder` and replay; per-frame mesh hashes (DECISIONS #31)
 - [ ] Tests: layout against Taffy on the shared subset (proptest); snapping never gaps or overlaps
       adjacent boxes; tessellation invariants (no degenerate batches, clip respected); mesh hashes
       equal on the Windows and Linux runners
@@ -113,18 +119,26 @@ the immediate facade (DECISIONS #56).
 
 - [ ] Fonts from bytes (`read-fonts`, DECISIONS #62), families, faces, collections; fallback chains per script;
       parsing on the executor; fuzzed against hostile files
+      — ordered fallback API and character coverage resolution landed
 - [ ] Itemization: bidi, scripts, fallback by coverage per grapheme cluster
+      — grapheme cluster ranges and bidi levels with per-cluster fallback resolution landed
 - [ ] Shaping with HarfRust (DECISIONS #62); OpenType features from styles; shape cache
+      — HarfRust shaping, feature passthrough and feature-separated shape cache landed
 - [ ] Line breaking, alignment, line height, truncation with ellipsis, max lines; rich spans with
       inline images; text measure in the layout protocol
+      — rich text span splitting and inline image span data landed
 - [ ] Coverage rasterizer (subpixel positions, gamma-aware) and MSDF generator, both own, with
       oracles; automatic mode by size and transform (DECISIONS #20)
+      — coverage rasterizer and bounded own MSDF generator landed
 - [ ] Atlases: skyline packer, pages per kind with CPU copies, dirty rectangles, LRU eviction
       under a budget, rasterization on the pool within a unit budget, glyphs drawn when ready
+      — separate RGBA MSDF atlas pages and MSDF batch kind landed
 - [ ] Untrusted text: length, cluster and shaping limits; the user-content sanitizer; bidi
       isolation (DECISIONS #42)
+      — byte/cluster sanitizer, control filtering and RTL bidi isolates landed
 - [ ] Tests: Unicode line-break and bidi conformance suites; shaping of complex-script samples
       against reference glyph sequences; atlas packer oracle (no overlap)
+      — mixed bidi visual reordering and rich-span/raster/atlas tests landed
 
 ## M4 — Style and interaction (0.4.0)
 

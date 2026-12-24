@@ -193,6 +193,18 @@ fn focus_traversal_collapsing_and_scroll() {
     assert_eq!(t.ui().focused(UserId::PRIMARY), Some(s.nodes[4]));
 
     let area = s.scroll.unwrap();
+    let (content, view) = t.ui().nodes().scroll_extent(area).unwrap();
+    t.ui_mut()
+        .set_scroll_offset(area, [f64::MAX, f64::MAX])
+        .unwrap();
+    assert_eq!(
+        t.ui().scroll_offset(area),
+        [
+            f64::from((content.width - view.width).max(0.0)),
+            f64::from((content.height - view.height).max(0.0))
+        ]
+    );
+    t.ui_mut().set_scroll_offset(area, [0.0, 0.0]).unwrap();
     let c = t.center(area).unwrap();
     t.wheel(c, 2.0);
     step(&mut t, &mut s);

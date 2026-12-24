@@ -55,6 +55,7 @@ pub struct FontStore {
     ids: IdAllocator<FontId>,
     fonts: Vec<Option<FontEntry>>,
     default: Option<FontId>,
+    fallbacks: Vec<FontId>,
 }
 
 impl FontStore {
@@ -65,6 +66,7 @@ impl FontStore {
             ids: IdAllocator::new(),
             fonts: Vec::new(),
             default: None,
+            fallbacks: Vec::new(),
         }
     }
 
@@ -175,6 +177,34 @@ impl FontStore {
         id.filter(|&i| self.entry(i).is_some()).or(self.default)
     }
 
+    /// Replaces the ordered fallback chain used by `resolve_for_char`.
+    pub fn set_fallbacks(&mut self, fallbacks: impl IntoIterator<Item = FontId>) {
+        self.fallbacks.clear();
+        for id in fallbacks {
+            if self.entry(id).is_some() && !self.fallbacks.contains(&id) {
+                let _ = self.fallbacks.try_reserve(1);
+                self.fallbacks.push(id);
+            }
+        }
+    }
+
+    /// Resolves a font that covers `c`, starting at `preferred` and then the fallback chain.
+    #[must_use]
+    pub fn resolve_for_char(&self, preferred: Option<FontId>, c: char) -> Option<FontId> {
+        let primary = self.resolve(preferred);
+        if let Some(id) = primary
+            && self.has_char(id, c)
+        {
+            return Some(id);
+        }
+        for &id in &self.fallbacks {
+            if primary != Some(id) && self.has_char(id, c) {
+                return Some(id);
+            }
+        }
+        primary
+    }
+
     pub(crate) fn entry(&self, id: FontId) -> Option<&FontEntry> {
         self.fonts
             .get(id.index() as usize)?
@@ -188,5 +218,21 @@ impl FontStore {
         self.entry(id)
             .and_then(|e| e.font.charmap().map_unicode(c))
             .is_some()
+    }
+}
+
+#[cfg(feature = "bundled-font")]
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bundled;
+
+    #[test]
+    fn fallback_chain_resolves_covered_cyrillic() {
+        let mut fonts = FontStore::new();
+        let primary = fonts.add(bundled::NOTO_SANS.to_vec(), 0).unwrap();
+        let fallback = fonts.add(bundled::NOTO_SANS.to_vec(), 0).unwrap();
+        fonts.set_fallbacks([fallback]);
+        assert_eq!(fonts.resolve_for_char(Some(primary), 'Ж'), Some(primary));
     }
 }

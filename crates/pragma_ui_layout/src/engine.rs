@@ -5,7 +5,8 @@ use pragma_ui_core::geometry::{Edges, Rect, Size, Vec2};
 use pragma_ui_core::id::{NodeId, UiId};
 use pragma_ui_core::length::{Length, LengthContext};
 use pragma_ui_core::props::{
-    Align, Dimension, Display, FlexWrap, Justify, LayoutMode, LayoutStyle, Overflow, Position,
+    AbsoluteCollision, Align, Dimension, Display, FlexWrap, Justify, LayoutMode, LayoutStyle,
+    Overflow, Position, WritingDirection,
 };
 use pragma_ui_core::tree::NodeTree;
 
@@ -375,6 +376,28 @@ impl Layout {
                             padding,
                             border,
                         ),
+                        LayoutMode::Grid => self.grid(
+                            tree,
+                            host,
+                            node,
+                            &s,
+                            inner_def,
+                            child_avail,
+                            input.perform,
+                            padding,
+                            border,
+                        ),
+                        LayoutMode::Anchors => self.anchors(
+                            tree,
+                            host,
+                            node,
+                            &s,
+                            inner_def,
+                            child_avail,
+                            input.perform,
+                            padding,
+                            border,
+                        ),
                         _ => self.flex(
                             tree,
                             host,
@@ -471,8 +494,17 @@ impl Layout {
             let cx = self.length_cx(host, c, 0.0);
             let rw = Some(cb[0]);
             let rh = Some(cb[1]);
-            let l = cs.inset.left.resolve(rw, &cx);
-            let r = cs.inset.right.resolve(rw, &cx);
+            let (l, r) = if cs.writing_direction == WritingDirection::Rtl {
+                (
+                    cs.inset.right.resolve(rw, &cx),
+                    cs.inset.left.resolve(rw, &cx),
+                )
+            } else {
+                (
+                    cs.inset.left.resolve(rw, &cx),
+                    cs.inset.right.resolve(rw, &cx),
+                )
+            };
             let t = cs.inset.top.resolve(rh, &cx);
             let b = cs.inset.bottom.resolve(rh, &cx);
             let m = cs.margin.map(|v| resolve(v, rw, &cx));
@@ -523,7 +555,15 @@ impl Layout {
                     perform: true,
                 },
             );
-            let origin = Vec2::new(border.left + x, border.top + y);
+            let mut origin = Vec2::new(border.left + x, border.top + y);
+            if cs.absolute_collision == AbsoluteCollision::Clamp {
+                let left = border.left + padding.left;
+                let top = border.top + padding.top;
+                let right = left + inner[0];
+                let bottom = top + inner[1];
+                origin.x = origin.x.clamp(left, (right - size.width).max(left));
+                origin.y = origin.y.clamp(top, (bottom - size.height).max(top));
+            }
             if let Some(nl) = self.slot(c) {
                 nl.rect = Rect::from_origin_size(origin, size);
             }
@@ -658,6 +698,191 @@ impl Layout {
             }
         }
         self.place_absolute(tree, host, node, style, padding, border, inner);
+        content
+    }
+
+    /// Fixed-column grid: children fill equal cells in row-major order.
+    #[allow(clippy::too_many_arguments)]
+    fn grid(
+        &mut self,
+        tree: &NodeTree,
+        host: &mut impl LayoutHost,
+        node: NodeId,
+        style: &LayoutStyle,
+        inner_def: [Option<f32>; 2],
+        child_avail: [Option<f32>; 2],
+        perform: bool,
+        padding: Edges<f32>,
+        border: Edges<f32>,
+    ) -> Size {
+        let columns = style.grid_columns.max(1) as usize;
+        let cx = self.length_cx(host, node, inner_def[0].unwrap_or(0.0));
+        let gap = resolve(style.gap, inner_def[0], &cx).max(0.0);
+        let row_gap = resolve(style.row_gap, inner_def[1], &cx).max(0.0).max(
+            if style.row_gap == pragma_ui_core::length::Length::Px(0.0) {
+                gap
+            } else {
+                0.0
+            },
+        );
+        let width = inner_def[0].or(child_avail[0]).unwrap_or(0.0).max(0.0);
+        let cell = if columns == 0 {
+            width
+        } else {
+            ((width - gap * (columns.saturating_sub(1) as f32)) / columns as f32).max(0.0)
+        };
+
+        let mut child = tree.first_child(node);
+        let mut index = 0_usize;
+        let mut row_height = 0.0_f32;
+        let mut row_y = 0.0_f32;
+        let mut previous_row = 0_usize;
+        let mut content = Size::ZERO;
+        if perform {
+            self.place_absolute(
+                tree,
+                host,
+                node,
+                style,
+                padding,
+                border,
+                [
+                    inner_def[0].unwrap_or(width),
+                    inner_def[1].or(child_avail[1]).unwrap_or(0.0),
+                ],
+            );
+        }
+        while let Some(child_id) = child {
+            child = tree.next_sibling(child_id);
+            let cs = host.style(child_id);
+            if cs.display == Display::None {
+                if perform {
+                    self.hide_subtree(tree, child_id);
+                }
+                continue;
+            }
+            if cs.position == Position::Absolute {
+                continue;
+            }
+
+            let column = index % columns;
+            let row = index / columns;
+            let placed_column = if style.writing_direction == WritingDirection::Rtl {
+                columns.saturating_sub(1).saturating_sub(column)
+            } else {
+                column
+            };
+            if row != previous_row {
+                row_y = row_y + row_height + row_gap;
+                row_height = 0.0;
+                previous_row = row;
+            }
+            let ccx = self.length_cx(host, child_id, cell);
+            let margin = cs.margin.map(|length| resolve(length, Some(cell), &ccx));
+            let known_width = cs
+                .width
+                .resolve(Some(cell), &ccx)
+                .unwrap_or(cell - margin.horizontal());
+            let input = BoxInput {
+                known: [Some(known_width), cs.height.resolve(child_avail[1], &ccx)],
+                avail: [Some(cell), child_avail[1]],
+                reference: [Some(cell), inner_def[1]],
+                perform,
+            };
+            let size = self.compute_box(tree, host, child_id, input);
+            if perform {
+                let x =
+                    padding.left + placed_column as f32 * (cell + gap) + margin.left + border.left;
+                let y = padding.top + row_y + margin.top + border.top;
+                self.set_rect(child_id, Rect::from_origin_size(Vec2::new(x, y), size));
+            }
+            row_height = row_height.max(size.height + margin.vertical());
+            content.width = content
+                .width
+                .max((column as f32 + 1.0) * (cell + gap) - gap + padding.horizontal());
+            content.height = content
+                .height
+                .max(row_y + row_height + row_gap + padding.vertical());
+            index = index.saturating_add(1);
+        }
+        content
+    }
+
+    /// HUD-style edge anchors: left/right/top/bottom offsets define the child box.
+    #[allow(clippy::too_many_arguments)]
+    fn anchors(
+        &mut self,
+        tree: &NodeTree,
+        host: &mut impl LayoutHost,
+        node: NodeId,
+        _style: &LayoutStyle,
+        inner_def: [Option<f32>; 2],
+        child_avail: [Option<f32>; 2],
+        perform: bool,
+        padding: Edges<f32>,
+        border: Edges<f32>,
+    ) -> Size {
+        let width = inner_def[0].or(child_avail[0]).unwrap_or(0.0).max(0.0);
+        let height = inner_def[1].or(child_avail[1]).unwrap_or(0.0).max(0.0);
+        let mut content = Size::ZERO;
+        let mut child = tree.first_child(node);
+        while let Some(child_id) = child {
+            child = tree.next_sibling(child_id);
+            let cs = host.style(child_id);
+            if cs.display == Display::None {
+                if perform {
+                    self.hide_subtree(tree, child_id);
+                }
+                continue;
+            }
+            if cs.position == Position::Absolute {
+                continue;
+            }
+            let ccx = self.length_cx(host, child_id, width);
+            let (left, right) = if cs.writing_direction == WritingDirection::Rtl {
+                (
+                    cs.anchor.right.resolve(Some(width), &ccx),
+                    cs.anchor.left.resolve(Some(width), &ccx),
+                )
+            } else {
+                (
+                    cs.anchor.left.resolve(Some(width), &ccx),
+                    cs.anchor.right.resolve(Some(width), &ccx),
+                )
+            };
+            let top = cs.anchor.top.resolve(Some(height), &ccx);
+            let bottom = cs.anchor.bottom.resolve(Some(height), &ccx);
+            let known_width = match (left, right) {
+                (Some(l), Some(r)) => Some((width - l - r).max(0.0)),
+                _ => cs.width.resolve(Some(width), &ccx),
+            };
+            let known_height = match (top, bottom) {
+                (Some(t), Some(b)) => Some((height - t - b).max(0.0)),
+                _ => cs.height.resolve(Some(height), &ccx),
+            };
+            let input = BoxInput {
+                known: [known_width, known_height],
+                avail: [Some(width), Some(height)],
+                reference: [Some(width), Some(height)],
+                perform,
+            };
+            let size = self.compute_box(tree, host, child_id, input);
+            if perform {
+                let x = match (left, right) {
+                    (Some(l), _) => padding.left + border.left + l,
+                    (None, Some(r)) => padding.left + border.left + width - r - size.width,
+                    _ => padding.left + border.left,
+                };
+                let y = match (top, bottom) {
+                    (Some(t), _) => padding.top + border.top + t,
+                    (None, Some(b)) => padding.top + border.top + height - b - size.height,
+                    _ => padding.top + border.top,
+                };
+                self.set_rect(child_id, Rect::from_origin_size(Vec2::new(x, y), size));
+            }
+            content.width = content.width.max(size.width);
+            content.height = content.height.max(size.height);
+        }
         content
     }
 
@@ -1291,6 +1516,145 @@ mod tests {
         // 120 px each (30 %), three fit per line: 120 + 10 + 120 + 10 + 120 = 380.
         assert_eq!(rect(&l, kids[2]), (260.0, 0.0, 120.0, 10.0));
         assert_eq!(rect(&l, kids[3]), (0.0, 15.0, 120.0, 10.0));
+    }
+
+    #[test]
+    fn grid_and_anchor_modes() {
+        let (mut t, mut h, mut l) = setup();
+        let root = t.spawn(None, NodeDesc::element()).unwrap();
+        let a = t.spawn(Some(root), NodeDesc::element()).unwrap();
+        let b = t.spawn(Some(root), NodeDesc::element()).unwrap();
+        let c = t.spawn(Some(root), NodeDesc::element()).unwrap();
+        h.set(
+            root,
+            LayoutStyle::default()
+                .with_mode(LayoutMode::Grid)
+                .with_grid_columns(2_u32)
+                .with_gap(px(10.0)),
+        );
+        h.set(
+            a,
+            LayoutStyle::default()
+                .with_width(px(40.0))
+                .with_height(px(20.0)),
+        );
+        h.set(
+            b,
+            LayoutStyle::default()
+                .with_width(px(40.0))
+                .with_height(px(30.0)),
+        );
+        h.set(
+            c,
+            LayoutStyle::default()
+                .with_width(px(40.0))
+                .with_height(px(10.0)),
+        );
+        l.compute(&t, root, Size::new(200.0, 100.0), &mut h)
+            .unwrap();
+        assert_eq!(rect(&l, a), (0.0, 0.0, 40.0, 20.0));
+        assert_eq!(rect(&l, b), (105.0, 0.0, 40.0, 30.0));
+        assert_eq!(rect(&l, c), (0.0, 40.0, 40.0, 10.0));
+
+        let anchored = t.spawn(None, NodeDesc::element()).unwrap();
+        let top_right = t.spawn(Some(anchored), NodeDesc::element()).unwrap();
+        h.set(
+            anchored,
+            LayoutStyle::default().with_mode(LayoutMode::Anchors),
+        );
+        h.set(
+            top_right,
+            LayoutStyle::default()
+                .with_width(px(20.0))
+                .with_height(px(10.0))
+                .with_anchor(Edges::new(
+                    Dimension::Length(px(5.0)),
+                    Dimension::Length(px(5.0)),
+                    Dimension::Auto,
+                    Dimension::Auto,
+                )),
+        );
+        l.compute(&t, anchored, Size::new(100.0, 60.0), &mut h)
+            .unwrap();
+        assert_eq!(rect(&l, top_right), (75.0, 5.0, 20.0, 10.0));
+    }
+
+    #[test]
+    fn rtl_grid_mirrors_columns() {
+        let (mut t, mut h, mut l) = setup();
+        let root = t.spawn(None, NodeDesc::element()).unwrap();
+        let left = t.spawn(Some(root), NodeDesc::element()).unwrap();
+        let right = t.spawn(Some(root), NodeDesc::element()).unwrap();
+        h.set(
+            root,
+            LayoutStyle::default()
+                .with_mode(LayoutMode::Grid)
+                .with_grid_columns(2_u32)
+                .with_gap(px(10.0))
+                .with_writing_direction(WritingDirection::Rtl),
+        );
+        h.set(
+            left,
+            LayoutStyle::default()
+                .with_width(px(40.0))
+                .with_height(px(10.0)),
+        );
+        h.set(
+            right,
+            LayoutStyle::default()
+                .with_width(px(40.0))
+                .with_height(px(10.0)),
+        );
+        l.compute(&t, root, Size::new(200.0, 100.0), &mut h)
+            .unwrap();
+        assert_eq!(rect(&l, left), (105.0, 0.0, 40.0, 10.0));
+        assert_eq!(rect(&l, right), (0.0, 0.0, 40.0, 10.0));
+    }
+
+    #[test]
+    fn absolute_collision_clamps_to_padding_box() {
+        let (mut t, mut h, mut l) = setup();
+        let root = t.spawn(None, NodeDesc::element()).unwrap();
+        let clamped = t.spawn(Some(root), NodeDesc::element()).unwrap();
+        let allowed = t.spawn(Some(root), NodeDesc::element()).unwrap();
+        h.set(
+            root,
+            LayoutStyle::default()
+                .with_width(px(100.0))
+                .with_height(px(80.0))
+                .with_padding(Edges::new(px(5.0), px(5.0), px(5.0), px(5.0))),
+        );
+        h.set(
+            clamped,
+            LayoutStyle::default()
+                .with_position(Position::Absolute)
+                .with_width(px(40.0))
+                .with_height(px(20.0))
+                .with_absolute_collision(AbsoluteCollision::Clamp)
+                .with_inset(Edges::new(
+                    Dimension::Length(px(100.0)),
+                    Dimension::Length(px(-20.0)),
+                    Dimension::Auto,
+                    Dimension::Auto,
+                )),
+        );
+        h.set(
+            allowed,
+            LayoutStyle::default()
+                .with_position(Position::Absolute)
+                .with_width(px(20.0))
+                .with_height(px(10.0))
+                .with_absolute_collision(AbsoluteCollision::Allow)
+                .with_inset(Edges::new(
+                    Dimension::Length(px(-10.0)),
+                    Dimension::Auto,
+                    Dimension::Auto,
+                    Dimension::Length(px(-10.0)),
+                )),
+        );
+        l.compute(&t, root, Size::new(100.0, 80.0), &mut h).unwrap();
+        assert_eq!(rect(&l, clamped), (55.0, 55.0, 40.0, 20.0));
+        assert_eq!(rect(&l, allowed), (-10.0, -10.0, 20.0, 10.0));
     }
 
     #[test]

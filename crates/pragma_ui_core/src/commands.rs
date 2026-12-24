@@ -11,6 +11,7 @@ use core::fmt;
 
 use crate::UiError;
 use crate::id::NodeId;
+use crate::id::SignalId;
 use crate::key::{KeyPath, NodeKey};
 use crate::tree::{NodeDesc, NodeTree};
 
@@ -118,6 +119,13 @@ pub enum Command {
         /// The message.
         message: Message,
     },
+    /// Write one typed reactive signal in command order.
+    SetSignal {
+        /// The signal to update on the owner's next reactive flush.
+        signal: SignalId,
+        /// The typed boxed value.
+        value: Message,
+    },
 }
 
 impl fmt::Debug for Command {
@@ -147,6 +155,10 @@ impl fmt::Debug for Command {
             Self::Send { node, .. } => f
                 .debug_struct("Send")
                 .field("node", node)
+                .finish_non_exhaustive(),
+            Self::SetSignal { signal, .. } => f
+                .debug_struct("SetSignal")
+                .field("signal", signal)
                 .finish_non_exhaustive(),
         }
     }
@@ -278,6 +290,14 @@ impl UiCommands {
         });
     }
 
+    /// Records a typed write to a reactive signal.
+    pub fn set_signal(&mut self, signal: SignalId, value: impl Any + Send) {
+        self.commands.push(Command::SetSignal {
+            signal,
+            value: Box::new(value),
+        });
+    }
+
     /// Applies the buffer to a tree, atomically: inside a tree transaction that is committed if
     /// every command succeeds and rolled back otherwise. Messages are not delivered here; they
     /// come back in the receipt, for the owner to deliver after the commit.
@@ -373,6 +393,15 @@ fn apply_one(
                 })?;
             receipt.messages.push((node, message));
         }
+        Command::SetSignal { signal, value } => {
+            receipt
+                .signal_writes
+                .try_reserve(1)
+                .map_err(|_| UiError::OutOfMemory {
+                    what: "an apply receipt",
+                })?;
+            receipt.signal_writes.push((signal, value));
+        }
     }
     Ok(())
 }
@@ -396,6 +425,7 @@ fn apply_one(
 pub struct ApplyReceipt {
     ids: Vec<NodeId>,
     messages: Vec<(NodeId, Message)>,
+    signal_writes: Vec<(SignalId, Message)>,
 }
 
 impl fmt::Debug for ApplyReceipt {
@@ -403,6 +433,7 @@ impl fmt::Debug for ApplyReceipt {
         f.debug_struct("ApplyReceipt")
             .field("ids", &self.ids)
             .field("messages", &self.messages.len())
+            .field("signal_writes", &self.signal_writes.len())
             .finish()
     }
 }
@@ -425,6 +456,11 @@ impl ApplyReceipt {
     /// Takes the messages of the buffer, in order, with the nodes they are for.
     pub fn take_messages(&mut self) -> impl Iterator<Item = (NodeId, Message)> + '_ {
         self.messages.drain(..)
+    }
+
+    /// Takes typed reactive signal writes, in command order.
+    pub fn take_signal_writes(&mut self) -> impl Iterator<Item = (SignalId, Message)> + '_ {
+        self.signal_writes.drain(..)
     }
 }
 

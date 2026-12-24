@@ -3,8 +3,7 @@
 use pragma_ui_core::geometry::{Rect, Vec2};
 
 /// How a root's logical pixels map to physical pixels, on top of the display's scale factor.
-/// `Reference { width, height, match }` for HUDs authored at a reference resolution joins in
-/// roadmap M2.
+/// `Reference { width, height, match }` supports HUDs authored at a reference resolution.
 ///
 /// ```
 /// use pragma_ui_layout::ScaleMode;
@@ -21,6 +20,26 @@ pub enum ScaleMode {
         /// The user scale; `1.0` is the display's own.
         scale: f32,
     },
+    /// Scales a reference-resolution HUD to fit the current viewport.
+    Reference {
+        /// Authored reference width.
+        width: f32,
+        /// Authored reference height.
+        height: f32,
+        /// Match the viewport's width or height.
+        match_width_or_height: ReferenceMatch,
+    },
+}
+
+/// Which axis a reference scale uses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ReferenceMatch {
+    /// Match the reference and viewport widths.
+    #[default]
+    Width,
+    /// Match the reference and viewport heights.
+    Height,
 }
 
 impl Default for ScaleMode {
@@ -36,6 +55,7 @@ impl ScaleMode {
     pub fn scale(self, scale_factor: f32) -> f32 {
         let user = match self {
             Self::Constant { scale } => scale,
+            Self::Reference { .. } => 1.0,
         };
         let user = if user.is_finite() && user > 0.0 {
             user
@@ -44,6 +64,44 @@ impl ScaleMode {
         };
         let s = user * scale_factor;
         if s.is_finite() && s > 0.0 { s } else { 1.0 }
+    }
+
+    /// Physical pixels per logical pixel for a reference resolution and viewport.
+    #[must_use]
+    pub fn scale_for(self, scale_factor: f32, viewport: pragma_ui_core::geometry::Size) -> f32 {
+        match self {
+            Self::Constant { .. } => self.scale(scale_factor),
+            Self::Reference {
+                width,
+                height,
+                match_width_or_height,
+            } => {
+                if !width.is_finite()
+                    || !height.is_finite()
+                    || width <= 0.0
+                    || height <= 0.0
+                    || !viewport.width.is_finite()
+                    || !viewport.height.is_finite()
+                {
+                    return self.scale(scale_factor);
+                }
+                let ratio = match match_width_or_height {
+                    ReferenceMatch::Width => viewport.width / width,
+                    ReferenceMatch::Height => viewport.height / height,
+                };
+                let display = if scale_factor.is_finite() && scale_factor > 0.0 {
+                    scale_factor
+                } else {
+                    1.0
+                };
+                let result = ratio * display;
+                if result.is_finite() && result > 0.0 {
+                    result
+                } else {
+                    1.0
+                }
+            }
+        }
     }
 }
 
@@ -82,6 +140,7 @@ pub fn snap_rect(r: Rect, scale: f32) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pragma_ui_core::geometry::Size;
     use proptest::prelude::*;
 
     proptest! {
@@ -100,10 +159,27 @@ mod tests {
                 if let Some(p) = prev {
                     prop_assert_eq!(p.max.x, s.min.x);
                 }
+
                 prop_assert!(s.max.x >= s.min.x);
                 prev = Some(s);
                 x += w;
             }
         }
+    }
+
+    #[test]
+    fn reference_scale_matches_width_or_height() {
+        let width = ScaleMode::Reference {
+            width: 1920.0,
+            height: 1080.0,
+            match_width_or_height: ReferenceMatch::Width,
+        };
+        assert_eq!(width.scale_for(1.0, Size::new(960.0, 540.0)), 0.5);
+        let height = ScaleMode::Reference {
+            width: 1920.0,
+            height: 1080.0,
+            match_width_or_height: ReferenceMatch::Height,
+        };
+        assert_eq!(height.scale_for(2.0, Size::new(960.0, 540.0)), 1.0);
     }
 }

@@ -1,0 +1,4 @@
+@pss 1;
+@when width /* ; { ignored } */ < 720px {
+    button { label: "text; } /* literal"; background: #fff; }
+}

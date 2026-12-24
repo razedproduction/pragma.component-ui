@@ -195,6 +195,12 @@ fn run(
     let faulty = ui.find("menu/faulty").ok_or("no menu/faulty")?;
     ui.attach(health, HealthBar::default())?;
     ui.attach(list, Rows::default())?;
+    let hp = ui.create_signal(None, 100_u32)?;
+    let hp_memo = ui.create_memo(
+        None,
+        &[ReactiveDependency::Signal(hp.id())],
+        move |runtime| runtime.signal_value::<u32>(hp.id()),
+    )?;
 
     let mut panel = Panel {
         paused: false,
@@ -205,15 +211,17 @@ fn run(
         field: None,
     };
     let mut lines = Vec::new();
+    let mut recorder = UiRecorder::new();
     for frame in 0..frames {
         // The simulation, on its own thread, records what the UI should show.
         let sim = std::thread::spawn(move || {
             let mut c = UiCommands::new();
-            let hp = 100_u32.saturating_sub(u32::try_from(frame % 100).unwrap_or(0));
+            let computed_hp = 100_u32.saturating_sub(u32::try_from(frame % 100).unwrap_or(0));
             c.send(
                 KeyPath::from_keys([NodeKey::name("hud"), NodeKey::name("health")]),
-                Health(hp),
+                Health(computed_hp),
             );
+            c.set_signal(hp.id(), computed_hp);
             c
         });
         ui.submit(sim.join().map_err(|_| "the simulation thread panicked")?);
@@ -235,8 +243,9 @@ fn run(
         let input = UiInput::new(time, Size::new(1920.0, 1080.0))
             .with_dt(1.0 / 60.0)
             .with_events(&events);
-        let hp = 100_u32.saturating_sub(u32::try_from(frame % 100).unwrap_or(0));
-        let out = ui.frame_with(&pool, &input, |im| panel.build(im, frame, hp))?;
+        let computed_hp = 100_u32.saturating_sub(u32::try_from(frame % 100).unwrap_or(0));
+        let reactive_hp = hp_memo.get(&ui).unwrap_or(computed_hp);
+        let out = ui.frame_with(&pool, &input, |im| panel.build(im, frame, reactive_hp))?;
         let line = (
             out.report.frame(),
             out.mesh_hash(),
@@ -244,6 +253,7 @@ fn run(
             out.report.counters().nodes,
             out.report.warnings().len(),
         );
+        recorder.record(line.0, time, line.1, line.2)?;
         if print {
             println!(
                 "frame {:3}  mesh {:016x}  report {:016x}  nodes {:3}  warnings {}",
@@ -257,6 +267,9 @@ fn run(
     }
     if ui.find("menu/faulty/leak").is_some() {
         return Err("a discarded spawn leaked into the tree".into());
+    }
+    if recorder.frames().len() as u64 != frames {
+        return Err("ui_sim recorder did not cover every frame".into());
     }
     if frames >= 60 && (panel.resets == 0 || panel.filter.is_empty()) {
         return Err("the scripted input did not reach the panel".into());

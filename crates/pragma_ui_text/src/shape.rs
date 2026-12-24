@@ -42,6 +42,7 @@ struct ShapeKey {
     font: FontId,
     size: u32,
     text: Box<str>,
+    features_hash: u64,
 }
 
 /// Shapes runs and caches them by font, size and text under a byte budget (DECISIONS.md #40).
@@ -82,15 +83,36 @@ impl Shaper {
         text: &str,
         frame: u64,
     ) -> Arc<ShapedRun> {
+        self.shape_features(fonts, font, size, text, &[], frame)
+    }
+
+    /// Shapes text with an explicit OpenType feature list.
+    pub fn shape_features(
+        &mut self,
+        fonts: &FontStore,
+        font: FontId,
+        size: f32,
+        text: &str,
+        features: &[harfrust::Feature],
+        frame: u64,
+    ) -> Arc<ShapedRun> {
+        let mut feature_hash = pragma_ui_core::hash::StableHasher::new();
+        for feature in features {
+            feature_hash.write_bytes(&feature.tag.to_be_bytes());
+            feature_hash.write_u32(feature.value);
+            feature_hash.write_u32(feature.start);
+            feature_hash.write_u32(feature.end);
+        }
         let key = ShapeKey {
             font,
             size: size.to_bits(),
             text: Box::from(text),
+            features_hash: feature_hash.finish(),
         };
         if let Some(run) = self.cache.get(&key, frame) {
             return Arc::clone(run);
         }
-        let run = Arc::new(shape_uncached(fonts, font, size, text));
+        let run = Arc::new(shape_uncached(fonts, font, size, text, features));
         self.shaped = self.shaped.saturating_add(1);
         let cost = u64::try_from(
             text.len()
@@ -107,7 +129,13 @@ impl Shaper {
     }
 }
 
-fn shape_uncached(fonts: &FontStore, font: FontId, size: f32, text: &str) -> ShapedRun {
+fn shape_uncached(
+    fonts: &FontStore,
+    font: FontId,
+    size: f32,
+    text: &str,
+    features: &[harfrust::Feature],
+) -> ShapedRun {
     let mut run = ShapedRun {
         font: Some(font),
         size,
@@ -127,7 +155,13 @@ fn shape_uncached(fonts: &FontStore, font: FontId, size: f32, text: &str) -> Sha
     // Bidi reordering arrives with roadmap M3; the editor slice shapes left to right.
     buffer.set_direction(harfrust::Direction::LeftToRight);
     buffer.guess_segment_properties();
-    if harfrust::shape(&shaper, &mut buffer, harfrust::ShapeOptions::new()).is_err() {
+    if harfrust::shape(
+        &shaper,
+        &mut buffer,
+        harfrust::ShapeOptions::new().features(features),
+    )
+    .is_err()
+    {
         // A malformed font: nothing is drawn, and the text measures empty (DECISIONS.md #30).
         return run;
     }
@@ -151,4 +185,22 @@ fn shape_uncached(fonts: &FontStore, font: FontId, size: f32, text: &str) -> Sha
         run.glyphs.push(g);
     }
     run
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pragma_ui_core::id::UiId;
+
+    #[test]
+    fn feature_lists_separate_cache_entries() {
+        let mut shaper = Shaper::new(1 << 20);
+        let fonts = FontStore::new();
+        let kern = harfrust::Feature::new(harfrust::Tag::new(b"kern"), 1, ..);
+        let lig = harfrust::Feature::new(harfrust::Tag::new(b"liga"), 0, ..);
+        let missing = FontId::from_parts(0, 1);
+        shaper.shape_features(&fonts, missing, 16.0, "AV", &[kern], 1);
+        shaper.shape_features(&fonts, missing, 16.0, "AV", &[lig], 1);
+        assert_eq!(shaper.counters().misses, 2);
+    }
 }

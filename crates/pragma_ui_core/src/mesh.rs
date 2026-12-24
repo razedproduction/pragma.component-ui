@@ -21,7 +21,7 @@ use crate::id::{ImageId, UiId};
 use crate::texture::ExternalTexture;
 
 /// The version of the [`UiMesh`] format.
-pub const UI_MESH_VERSION: u32 = 1;
+pub const UI_MESH_VERSION: u32 = 2;
 
 /// One vertex: position in physical pixels, texture coordinates, premultiplied sRGB color and
 /// a per-vertex kind byte (for shaders that mix solid and textured triangles).
@@ -44,6 +44,77 @@ pub struct UiVertex {
     pub color: [u8; 4],
     /// The vertex kind.
     pub kind: u8,
+}
+
+/// One deterministic UI frame recorded for replay comparison.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct RecordedUiFrame {
+    /// Frame number.
+    pub frame: u64,
+    /// Input time.
+    pub time: f64,
+    /// Stable mesh content hash.
+    pub mesh_hash: u64,
+    /// Stable report content hash.
+    pub report_hash: u64,
+}
+
+/// A bounded, in-order sequence of UI frames.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UiRecorder {
+    frames: Vec<RecordedUiFrame>,
+}
+
+impl UiRecorder {
+    /// An empty recorder.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { frames: Vec::new() }
+    }
+
+    /// Records one frame.
+    pub fn record(
+        &mut self,
+        frame: u64,
+        time: f64,
+        mesh_hash: u64,
+        report_hash: u64,
+    ) -> Result<(), crate::UiError> {
+        self.frames
+            .try_reserve(1)
+            .map_err(|_| crate::UiError::out_of_memory("the UI recorder"))?;
+        self.frames.push(RecordedUiFrame {
+            frame,
+            time,
+            mesh_hash,
+            report_hash,
+        });
+        Ok(())
+    }
+
+    /// The recorded frames.
+    #[must_use]
+    pub fn frames(&self) -> &[RecordedUiFrame] {
+        &self.frames
+    }
+
+    /// Clears the recording, keeping its allocation.
+    pub fn clear(&mut self) {
+        self.frames.clear();
+    }
+
+    /// Compares two recordings frame by frame.
+    #[must_use]
+    pub fn matches(&self, other: &Self) -> bool {
+        self.frames.len() == other.frames.len()
+            && self.frames.iter().zip(other.frames.iter()).all(|(a, b)| {
+                a.frame == b.frame
+                    && a.time.to_bits() == b.time.to_bits()
+                    && a.mesh_hash == b.mesh_hash
+                    && a.report_hash == b.report_hash
+            })
+    }
 }
 
 impl UiVertex {
@@ -236,6 +307,10 @@ pub enum BatchKind {
     CoverageText,
     /// An RGBA image, mixed with solid geometry.
     Image,
+    /// A custom UI material identified by an opaque registered id.
+    Material(u32),
+    /// MSDF glyph field from an RGBA atlas page.
+    Msdf,
 }
 
 impl BatchKind {
@@ -244,6 +319,15 @@ impl BatchKind {
             Self::Solid => 0,
             Self::CoverageText => 1,
             Self::Image => 2,
+            Self::Material(_) => 3,
+            Self::Msdf => 4,
+        }
+    }
+
+    fn hash_into(self, h: &mut StableHasher) {
+        h.write_u8(self.code());
+        if let Self::Material(id) = self {
+            h.write_u32(id);
         }
     }
 }
@@ -403,7 +487,7 @@ impl UiMesh {
             for c in [b.clip.x, b.clip.y, b.clip.width, b.clip.height] {
                 h.write_u32(c);
             }
-            h.write_u8(b.kind.code());
+            b.kind.hash_into(&mut h);
         }
         h.finish()
     }
@@ -421,4 +505,56 @@ pub struct MeshPartsMut<'a> {
     pub batches: &'a mut Vec<UiBatch>,
     /// The damage list.
     pub damage: &'a mut Vec<ClipRect>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recorder_replays_in_order() {
+        let mut one = UiRecorder::new();
+        one.record(1, 1.0 / 60.0, 10, 20).unwrap();
+        one.record(2, 2.0 / 60.0, 11, 21).unwrap();
+        let mut two = UiRecorder::new();
+        two.record(1, 1.0 / 60.0, 10, 20).unwrap();
+        two.record(2, 2.0 / 60.0, 11, 21).unwrap();
+        assert!(one.matches(&two));
+        assert_eq!(one.frames().len(), 2);
+    }
+
+    #[test]
+    fn material_id_changes_content_hash() {
+        let mut one = UiMesh::new();
+        let parts = one.parts_mut();
+        parts.vertices.extend([
+            UiVertex::new([0.0, 0.0], [0.0, 0.0], [255; 4], UiVertex::SOLID),
+            UiVertex::new([1.0, 0.0], [0.0, 0.0], [255; 4], UiVertex::SOLID),
+            UiVertex::new([0.0, 1.0], [0.0, 0.0], [255; 4], UiVertex::SOLID),
+        ]);
+        parts.indices.extend([0, 1, 2]);
+        parts.batches.push(UiBatch::new(
+            0..3,
+            TextureRef::None,
+            ClipRect::new(0, 0, 1, 1),
+            BatchKind::Material(7),
+        ));
+        let one_hash = one.content_hash();
+
+        let mut two = UiMesh::new();
+        let parts = two.parts_mut();
+        parts.vertices.extend([
+            UiVertex::new([0.0, 0.0], [0.0, 0.0], [255; 4], UiVertex::SOLID),
+            UiVertex::new([1.0, 0.0], [0.0, 0.0], [255; 4], UiVertex::SOLID),
+            UiVertex::new([0.0, 1.0], [0.0, 0.0], [255; 4], UiVertex::SOLID),
+        ]);
+        parts.indices.extend([0, 1, 2]);
+        parts.batches.push(UiBatch::new(
+            0..3,
+            TextureRef::None,
+            ClipRect::new(0, 0, 1, 1),
+            BatchKind::Material(8),
+        ));
+        assert_ne!(one_hash, two.content_hash());
+    }
 }

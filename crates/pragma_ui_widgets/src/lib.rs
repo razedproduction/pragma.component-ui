@@ -279,10 +279,12 @@ fn popup_key(key: impl Hash) -> u64 {
 fn container<R>(
     im: &mut Im<'_>,
     at: &'static Location<'static>,
+    kind: &'static str,
     rules: &Arc<StyleRules>,
     f: impl FnOnce(&mut Im<'_>) -> R,
 ) -> R {
     let node = im.node_at(NodeKind::Element, at);
+    im.style_type(node, Some(kind));
     im.style(node, rules);
     im.children(node, f)
 }
@@ -304,6 +306,7 @@ impl ImWidgets for Im<'_> {
     fn root<R>(&mut self, f: impl FnOnce(&mut Im<'_>) -> R) -> R {
         let s = styles(self);
         let node = self.node_at(NodeKind::Element, Location::caller());
+        self.style_type(node, Some("root"));
         self.style(node, &s.root);
         popup::begin(self, &s);
         let r = self.children(node, f);
@@ -315,6 +318,7 @@ impl ImWidgets for Im<'_> {
     fn app_root<R>(&mut self, f: impl FnOnce(&mut Im<'_>) -> R) -> R {
         let s = styles(self);
         let node = self.node_at(NodeKind::Element, Location::caller());
+        self.style_type(node, Some("app-root"));
         self.style(node, &s.app_root);
         popup::begin(self, &s);
         let r = self.children(node, f);
@@ -325,7 +329,7 @@ impl ImWidgets for Im<'_> {
     #[track_caller]
     fn menu_bar<R>(&mut self, f: impl FnOnce(&mut Im<'_>) -> R) -> R {
         let s = styles(self);
-        container(self, Location::caller(), &s.menu_bar, f)
+        container(self, Location::caller(), "menu-bar", &s.menu_bar, f)
     }
 
     #[track_caller]
@@ -356,6 +360,7 @@ impl ImWidgets for Im<'_> {
     fn menu_separator(&mut self) -> Response {
         let s = styles(self);
         let node = self.node_at(NodeKind::Element, Location::caller());
+        self.style_type(node, Some("separator"));
         self.style(node, &s.separator);
         Response::new(self.ui(), node)
     }
@@ -425,6 +430,7 @@ impl ImWidgets for Im<'_> {
     fn window<R>(&mut self, title: &str, f: impl FnOnce(&mut Im<'_>) -> R) -> R {
         let s = styles(self);
         let node = self.node_at(NodeKind::Element, Location::caller());
+        self.style_type(node, Some("window"));
         self.style(node, &s.panel);
         self.children(node, |im| {
             let h = im.text_node();
@@ -439,25 +445,26 @@ impl ImWidgets for Im<'_> {
     #[track_caller]
     fn panel<R>(&mut self, f: impl FnOnce(&mut Im<'_>) -> R) -> R {
         let s = styles(self);
-        container(self, Location::caller(), &s.panel, f)
+        container(self, Location::caller(), "panel", &s.panel, f)
     }
 
     #[track_caller]
     fn row<R>(&mut self, f: impl FnOnce(&mut Im<'_>) -> R) -> R {
         let s = styles(self);
-        container(self, Location::caller(), &s.row, f)
+        container(self, Location::caller(), "row", &s.row, f)
     }
 
     #[track_caller]
     fn column<R>(&mut self, f: impl FnOnce(&mut Im<'_>) -> R) -> R {
         let s = styles(self);
-        container(self, Location::caller(), &s.column, f)
+        container(self, Location::caller(), "column", &s.column, f)
     }
 
     #[track_caller]
     fn label(&mut self, text: &str) -> Response {
         let s = styles(self);
         let node = self.node_at(NodeKind::Text, Location::caller());
+        self.style_type(node, Some("label"));
         self.style(node, &s.label);
         self.text(node, text);
         Response::new(self.ui(), node)
@@ -467,6 +474,7 @@ impl ImWidgets for Im<'_> {
     fn small(&mut self, text: &str) -> Response {
         let s = styles(self);
         let node = self.node_at(NodeKind::Text, Location::caller());
+        self.style_type(node, Some("small"));
         self.style(node, &s.label_muted);
         self.text(node, text);
         Response::new(self.ui(), node)
@@ -476,6 +484,7 @@ impl ImWidgets for Im<'_> {
     fn row_text(&mut self, text: &str) -> Response {
         let s = styles(self);
         let node = self.node_at(NodeKind::Text, Location::caller());
+        self.style_type(node, Some("row-text"));
         self.style(node, &s.row_text);
         self.text(node, text);
         Response::new(self.ui(), node)
@@ -485,6 +494,7 @@ impl ImWidgets for Im<'_> {
     fn heading(&mut self, text: &str) -> Response {
         let s = styles(self);
         let node = self.node_at(NodeKind::Text, Location::caller());
+        self.style_type(node, Some("heading"));
         self.style(node, &s.heading);
         self.text(node, text);
         Response::new(self.ui(), node)
@@ -494,6 +504,7 @@ impl ImWidgets for Im<'_> {
     fn separator(&mut self) -> Response {
         let s = styles(self);
         let node = self.node_at(NodeKind::Element, Location::caller());
+        self.style_type(node, Some("separator"));
         self.style(node, &s.separator);
         Response::new(self.ui(), node)
     }
@@ -502,6 +513,7 @@ impl ImWidgets for Im<'_> {
     fn button(&mut self, text: &str) -> Response {
         let s = styles(self);
         let node = self.node_at(NodeKind::Element, Location::caller());
+        self.style_type(node, Some("button"));
         self.style(node, &s.button);
         self.focusable(node);
         self.attach_once(node, Pressable::default);
@@ -519,6 +531,7 @@ impl ImWidgets for Im<'_> {
     fn checkbox(&mut self, text: &str, value: &mut bool) -> Response {
         let s = styles(self);
         let node = self.node_at(NodeKind::Element, Location::caller());
+        self.style_type(node, Some("checkbox"));
         self.style(node, &s.checkbox);
         self.focusable(node);
         self.attach_once(node, Pressable::default);
@@ -553,6 +566,7 @@ impl ImWidgets for Im<'_> {
         let (lo, hi) = (*range.start(), *range.end());
         let span = if hi > lo { hi - lo } else { 1.0 };
         let node = self.node_at(NodeKind::Element, Location::caller());
+        self.style_type(node, Some("slider"));
         self.style(node, &s.slider);
         self.focusable(node);
         self.attach_once(node, SliderInput::default);
@@ -623,6 +637,7 @@ impl ImWidgets for Im<'_> {
     fn drag_value(&mut self, text: &str, value: &mut f32, speed: f32) -> Response {
         let s = styles(self);
         let node = self.node_at(NodeKind::Element, Location::caller());
+        self.style_type(node, Some("drag-value"));
         self.style(node, &s.drag_value);
         self.focusable(node);
         self.attach_once(node, DragInput::default);
@@ -654,6 +669,7 @@ impl ImWidgets for Im<'_> {
     fn text_field(&mut self, value: &mut String) -> Response {
         let s = styles(self);
         let node = self.node_at(NodeKind::Element, Location::caller());
+        self.style_type(node, Some("text-field"));
         self.style(node, &s.text_field);
         self.focusable(node);
         let _ = self.ui_mut().set_text_input(node, true);

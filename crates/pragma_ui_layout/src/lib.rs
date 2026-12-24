@@ -15,8 +15,12 @@
 //!   DECISIONS.md #43).
 //! - [`snap`]: rounding to physical pixels so adjacent boxes never gap or overlap, and
 //!   [`ScaleMode`] (`Constant` first).
+//! - A first fixed-column [`pragma_ui_core::props::LayoutMode::Grid`] subset and an edge-based
+//!   [`pragma_ui_core::props::LayoutMode::Anchors`] subset are available for M2's editor vertical slice.
+//! - Absolutely positioned nodes support explicit `Clamp` and backward-compatible `Allow`
+//!   collision policies for their containing block.
 //!
-//! Later in M2: anchors, grid, layout boundaries with incremental relayout, parallel boundaries,
+//! Later in M2: CSS-like grid tracks, layout boundaries with incremental relayout, parallel boundaries,
 //! RTL, and collision handling for absolute popups. Until then a dirty root is laid out whole —
 //! linear in its nodes, with the measure cache keeping text shaping to one per width.
 //!
@@ -60,7 +64,7 @@ mod engine;
 mod snap;
 
 pub use engine::{Layout, LayoutHost, NodeLayout};
-pub use snap::{ScaleMode, snap, snap_rect};
+pub use snap::{ReferenceMatch, ScaleMode, snap, snap_rect};
 
 /// The crate this one is built on.
 pub use pragma_ui_core;

@@ -1,0 +1,7 @@
+@pss 1;
+@keyframes pulse {
+    from { --amount: 0; }
+    45% { --amount: 0.5; }
+    to { --amount: 1; }
+}
+.animated { animation: pulse 250ms ease-in 50ms; }

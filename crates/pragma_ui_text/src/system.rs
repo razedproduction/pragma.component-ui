@@ -251,6 +251,7 @@ impl TextSystem {
                 glyph: g.glyph,
                 size: size_key,
                 subpixel: sub,
+                kind: crate::atlas::GlyphKind::Coverage,
             };
             let lookup = self.atlas.get(key, || {
                 rasterize(

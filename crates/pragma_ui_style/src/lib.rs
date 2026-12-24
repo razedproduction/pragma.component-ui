@@ -11,8 +11,12 @@
 //!   that order. A state change repaints, it never relayouts.
 //!
 //! Themes are values of constants that code turns into rules (the default dark theme is in
-//! `pragma_ui_widgets`). PSS sheets, selectors, the cascade with origins, variables, transitions
-//! and hot reload follow in roadmap M4; they will produce the same `Style` values.
+//! `pragma_ui_widgets`). PSS v1 parsing, selector matching and per-property specificity/source
+//! order resolution are available through [`StyleSheet`]. PSS custom themes, `var()` resolution,
+//! `@when` predicates and a first typed property set can be applied in the retained runtime;
+//! full CSS property coverage, transition data and asynchronous hot reload remain in roadmap M4.
+//! The current supported grammar and property values are documented in
+//! [`PSS v1`](../../../docs/pss-v1.md).
 //!
 //! ```
 //! use pragma_ui_style::{StateFlags, Style, StylePatch, StyleRules};
@@ -37,6 +41,7 @@ use pragma_ui_core::geometry::{Corners, Edges};
 use pragma_ui_core::id::ImageId;
 use pragma_ui_core::length::Length;
 use pragma_ui_core::output::CursorIcon;
+pub use pragma_ui_core::props::{AbsoluteCollision, GlyphMode, WritingDirection};
 use pragma_ui_core::props::{
     Align, Dimension, Display, FlexDirection, FlexWrap, Justify, LayoutMode, LayoutStyle, Overflow,
     Position, TextAlign, TextOverflow, TextStyle, TextWrap,
@@ -44,6 +49,23 @@ use pragma_ui_core::props::{
 
 /// The crate this one is built on.
 pub use pragma_ui_core;
+
+mod pss;
+mod registered;
+
+pub use pss::{
+    Combinator, Comparison, CompoundSelector, ConditionEnvironment, ConditionPredicate,
+    Declaration, DeclarationError, InputModality, KeyframeStop, NthChild, PseudoClass, Selector,
+    SelectorNode, SelectorPart, SimpleSelector, SourceLocation, StyleCondition, StyleKeyframes,
+    StyleRule, StyleSheet, StyleSheetError, StyleTheme, StyleVariables, VariableError,
+};
+pub use registered::{
+    KeyframesSampleError, PropertyInterpolation, RegisteredProperty, RegisteredPropertyDiagnostic,
+    RegisteredPropertyError, RegisteredPropertyRegistry, RegisteredPropertySyntax,
+    RegisteredPropertyTransition, RegisteredPropertyValue, RegisteredPropertyValues,
+    StyleAnimationError, StyleAnimationSpec, StyleTransition, StyleTransitionError,
+    TransitionError, TransitionTiming,
+};
 
 /// Interaction states of a node, as bits (the pseudo-classes of `docs/architecture.md` §7).
 ///
@@ -372,31 +394,38 @@ impl Style {
 
     dim!(
         /// The width.
-        width, width
+        width,
+        width
     );
     dim!(
         /// The height.
-        height, height
+        height,
+        height
     );
     dim!(
         /// The minimum width.
-        min_width, min_width
+        min_width,
+        min_width
     );
     dim!(
         /// The minimum height.
-        min_height, min_height
+        min_height,
+        min_height
     );
     dim!(
         /// The maximum width.
-        max_width, max_width
+        max_width,
+        max_width
     );
     dim!(
         /// The maximum height.
-        max_height, max_height
+        max_height,
+        max_height
     );
     dim!(
         /// The flex basis.
-        basis, basis
+        basis,
+        basis
     );
 
     /// Both sizes.
@@ -778,6 +807,8 @@ pub struct StyleRules {
     pub focus_visible: StylePatch,
     /// `:disabled`.
     pub disabled: StylePatch,
+    /// Highest-priority user-origin paint override, applied after every state patch.
+    pub user_override: StylePatch,
 }
 
 impl From<Style> for StyleRules {
@@ -797,6 +828,7 @@ impl StyleRules {
             active: StylePatch::new(),
             focus_visible: StylePatch::new(),
             disabled: StylePatch::new(),
+            user_override: StylePatch::new(),
         }
     }
 
@@ -835,6 +867,13 @@ impl StyleRules {
         self
     }
 
+    /// Sets the user-origin override, applied after game and interaction styles.
+    #[must_use]
+    pub const fn user_override(mut self, p: StylePatch) -> Self {
+        self.user_override = p;
+        self
+    }
+
     /// The paint properties in a state.
     #[must_use]
     pub fn resolve(&self, state: StateFlags) -> Visual {
@@ -857,6 +896,7 @@ impl StyleRules {
         if disabled {
             self.disabled.apply(&mut v);
         }
+        self.user_override.apply(&mut v);
         v
     }
 
@@ -885,6 +925,22 @@ mod tests {
         assert_eq!(v.text.color, Color::rgb(1, 1, 1));
         assert!(r.has_state_patches());
         assert!(!StyleRules::new(Style::new()).has_state_patches());
+    }
+
+    #[test]
+    fn user_origin_override_wins_after_every_interaction_patch() {
+        let rules = StyleRules::new(Style::new().background(Color::rgb(200, 0, 0)))
+            .hover(StylePatch::new().background(Color::rgb(0, 200, 0)))
+            .disabled(StylePatch::new().background(Color::rgb(0, 0, 200)))
+            .user_override(StylePatch::new().background(Color::WHITE));
+        for state in [
+            StateFlags::NONE,
+            StateFlags::HOVERED,
+            StateFlags::DISABLED,
+            StateFlags::HOVERED | StateFlags::DISABLED,
+        ] {
+            assert_eq!(rules.resolve(state).background, Color::WHITE);
+        }
     }
 
     #[test]

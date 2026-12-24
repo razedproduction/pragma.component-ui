@@ -12,13 +12,14 @@ use crate::core::geometry::{Corners, Edges, Rect, Size, Vec2};
 use crate::core::id::NodeId;
 use crate::core::mesh::ClipRect;
 use crate::core::props::{Overflow, TextWrap};
+use crate::core::report::WarningKind;
 use crate::core::texture::ImageStore;
 use crate::core::tree::DirtyFlags;
 use crate::layout::{LayoutHost, snap_rect};
 use crate::nodes::{Content, NodeData, NodeStore};
 use crate::paint::{MeshAssembler, tessellate};
 use crate::pragma_core::jobs::{Grain, ThreadPool};
-use crate::style::PointerEvents;
+use crate::style::{PointerEvents, SelectorNode, StylePatch, StyleRules};
 use crate::text::TextSystem;
 
 /// The layout engine's view of the UI: styles from the nodes, measures from the text system.
@@ -80,37 +81,665 @@ fn round_width(w: f32, scale: f32) -> f32 {
     libm::roundf(w * scale).max(1.0)
 }
 
+struct PreviousTransitions<'a> {
+    visible: &'a crate::style::RegisteredPropertyValues,
+    targets: &'a crate::style::RegisteredPropertyValues,
+    active: &'a [crate::nodes::ActiveStyleTransition],
+}
+
+fn resolve_registered_transitions(
+    registry: &crate::style::RegisteredPropertyRegistry,
+    targets: &crate::style::RegisteredPropertyValues,
+    previous: PreviousTransitions<'_>,
+    specs: &[crate::style::StyleTransition],
+    time: f64,
+    reduced_motion: bool,
+) -> (
+    crate::style::RegisteredPropertyValues,
+    Vec<crate::nodes::ActiveStyleTransition>,
+) {
+    let mut visible = crate::style::RegisteredPropertyValues::initial(registry);
+    let mut active = Vec::new();
+    for property in registry.properties() {
+        let target = targets
+            .get(&property.name)
+            .unwrap_or(property.initial_value);
+        let previous_target = previous
+            .targets
+            .get(&property.name)
+            .unwrap_or(property.initial_value);
+        let previous_value = previous
+            .visible
+            .get(&property.name)
+            .unwrap_or(property.initial_value);
+        let previous_transition = previous
+            .active
+            .iter()
+            .find(|entry| entry.transition.property() == property.name);
+        let (value, transition) = if target != previous_target {
+            let spec = specs.iter().find(|spec| spec.property == property.name);
+            if let Some(spec) = spec.filter(|_| !reduced_motion) {
+                let from = previous_transition
+                    .and_then(|entry| entry.transition.sample(registry, time, false).ok())
+                    .unwrap_or(previous_value);
+                match crate::style::RegisteredPropertyTransition::new(
+                    registry,
+                    &property.name,
+                    from,
+                    target,
+                    time,
+                    f64::from(spec.duration),
+                    spec.timing,
+                ) {
+                    Ok(transition) if spec.duration > 0.0 && from != target => {
+                        (from, Some(transition))
+                    }
+                    _ => (target, None),
+                }
+            } else {
+                (target, None)
+            }
+        } else if let Some(previous) = previous_transition {
+            match previous.transition.sample(registry, time, reduced_motion) {
+                Ok(value) if !previous.transition.is_finished(time, reduced_motion) => {
+                    (value, Some(previous.transition.clone()))
+                }
+                Ok(value) => (value, None),
+                Err(_) => (target, None),
+            }
+        } else {
+            (target, None)
+        };
+        let _ = visible.set(registry, &property.name, value);
+        if let Some(transition) = transition
+            && active.try_reserve(1).is_ok()
+        {
+            active.push(crate::nodes::ActiveStyleTransition { transition });
+        }
+    }
+    (visible, active)
+}
+
+fn sample_keyframe_values(
+    sheet: &crate::style::StyleSheet,
+    animation: &crate::nodes::ActiveKeyframeAnimation,
+    registry: &crate::style::RegisteredPropertyRegistry,
+    time: f64,
+    reduced_motion: bool,
+    variables: &crate::style::StyleVariables,
+) -> crate::style::RegisteredPropertyValues {
+    let progress = if reduced_motion || animation.spec.duration == 0.0 {
+        1.0
+    } else if !time.is_finite()
+        || time - animation.start_time - f64::from(animation.spec.delay) <= 0.0
+    {
+        0.0
+    } else {
+        let duration = f64::from(animation.spec.duration);
+        ((time - animation.start_time - f64::from(animation.spec.delay)) / duration).clamp(0.0, 1.0)
+            as f32
+    };
+    let eased = animation.spec.timing.sample(progress);
+    let mut values = crate::style::RegisteredPropertyValues::default();
+    for property in registry.properties() {
+        if let Ok(Some(value)) = sheet.sample_keyframes_with_variables(
+            &animation.spec.name,
+            &property.name,
+            eased,
+            registry,
+            variables,
+        ) {
+            let _ = values.set(registry, &property.name, value);
+        }
+    }
+    values
+}
+
 impl Ui {
     /// Stage 4: resolve the paint properties of nodes whose style or state changed.
     pub(crate) fn stage_style(&mut self) -> u32 {
         let mut scratch = core::mem::take(&mut self.scratch);
         scratch.clear();
-        let n = self
+        if self.style_sheet_dirty {
+            scratch.extend(self.tree.iter());
+            for &id in &scratch {
+                let _ = self.tree.mark_dirty(id, DirtyFlags::STYLE);
+            }
+            scratch.clear();
+            self.style_sheet_dirty = false;
+        }
+        let mut styled = 0_u32;
+        loop {
+            let visited = self
+                .tree
+                .visit_dirty(DirtyFlags::STYLE, |id| scratch.push(id));
+            styled = styled.saturating_add(u32::try_from(visited).unwrap_or(u32::MAX));
+            if scratch.is_empty() {
+                break;
+            }
+            // Inherited values are available only after the parent has resolved its own styles.
+            scratch.sort_by_key(|node| self.tree.depth(*node).unwrap_or(u32::MAX));
+            for index in 0..scratch.len() {
+                let Some(id) = scratch.get(index).copied() else {
+                    continue;
+                };
+                let inherited_text = self
+                    .tree
+                    .parent(id)
+                    .and_then(|parent| self.nodes.get(parent))
+                    .map(|parent| parent.visual.text);
+                let inline = self
+                    .nodes
+                    .get(id)
+                    .and_then(|d| d.inline_rules.as_deref().copied())
+                    .unwrap_or_default();
+                let mut effective = inline;
+                let initial_values = crate::style::RegisteredPropertyValues::initial(
+                    &self.registered_style_properties,
+                );
+                let mut registered_targets = initial_values.clone();
+                let mut registered_values = initial_values;
+                let mut style_transitions = Vec::new();
+                let mut active_transitions = Vec::new();
+                let mut keyframe_animation = None;
+                let mut keyframe_variables = crate::style::StyleVariables::default();
+                if let Some(inherited) = inherited_text {
+                    effective.base.visual.text.color = inherited.color;
+                    effective.base.visual.text.size = inherited.size;
+                }
+                if self.style_sheet.is_some()
+                    || !self.registered_style_properties.properties().is_empty()
+                {
+                    let sheet = self.style_sheet.clone().unwrap_or_else(|| {
+                        std::sync::Arc::new(crate::style::StyleSheet::default())
+                    });
+                    let mut ancestors = Vec::new();
+                    let mut cursor = Some(id);
+                    while let Some(node) = cursor {
+                        if ancestors.try_reserve(1).is_err() {
+                            break;
+                        }
+                        ancestors.push(node);
+                        cursor = self.tree.parent(node);
+                    }
+                    ancestors.reverse();
+                    let mut owned = Vec::new();
+                    for &node in &ancestors {
+                        let Some(data) = self.nodes.get(node) else {
+                            continue;
+                        };
+                        let kind = data.style_type.clone().unwrap_or_else(|| {
+                            self.tree
+                                .kind(node)
+                                .map_or_else(|| "element".to_owned(), |k| k.name().to_owned())
+                        });
+                        let child_index = self.child_index(node);
+                        let is_last_child = self.tree.next_sibling(node).is_none();
+                        let focus_within = self.tree.subtree(node).any(|child| {
+                            self.nodes
+                                .state(child)
+                                .contains(crate::style::StateFlags::FOCUSED)
+                        });
+                        owned.push((
+                            kind,
+                            data.style_name.clone(),
+                            data.style_classes.clone(),
+                            data.state,
+                            child_index,
+                            is_last_child,
+                            focus_within,
+                            data.registered_style_overrides.clone(),
+                            node,
+                            data.active_style_transitions.clone(),
+                            data.keyframe_animation.clone(),
+                        ));
+                    }
+                    let classes: Vec<Vec<&str>> = owned
+                        .iter()
+                        .map(|node| node.2.iter().map(String::as_str).collect())
+                        .collect();
+                    let path: Vec<SelectorNode<'_>> = owned
+                        .iter()
+                        .zip(&classes)
+                        .map(|(node, classes)| SelectorNode {
+                            kind: &node.0,
+                            name: node.1.as_deref(),
+                            classes,
+                            state: node.3,
+                            child_index: node.4,
+                            is_last_child: node.5,
+                            focus_within: node.6,
+                        })
+                        .collect();
+                    let viewport = Size::new(
+                        (self.viewport.width - self.safe_area.horizontal()).max(0.0),
+                        (self.viewport.height - self.safe_area.vertical()).max(0.0),
+                    );
+                    let settings: Vec<&str> =
+                        self.style_settings.iter().map(String::as_str).collect();
+                    let environment = crate::style::ConditionEnvironment {
+                        input: self.style_input,
+                        width: viewport.width,
+                        height: viewport.height,
+                        settings: &settings,
+                    };
+                    let theme = self
+                        .style_theme
+                        .as_deref()
+                        .and_then(|name| sheet.theme(name));
+                    let reduced_motion = self
+                        .style_settings
+                        .iter()
+                        .any(|name| name == "reduced-motion");
+                    let mut registered_overrides = Vec::new();
+                    for (node_index, node) in owned.iter().enumerate() {
+                        let mut overrides = node.7.clone();
+                        if node.8 != id {
+                            for active in &node.9 {
+                                if let Ok(value) = active.transition.sample(
+                                    &self.registered_style_properties,
+                                    self.time,
+                                    reduced_motion,
+                                ) {
+                                    let _ = overrides.set(
+                                        &self.registered_style_properties,
+                                        active.transition.property(),
+                                        value,
+                                    );
+                                }
+                            }
+                            if let Some(animation) = &node.10 {
+                                let ancestor_path = path.get(..=node_index).unwrap_or(&[]);
+                                let variables =
+                                    sheet.variables_for(ancestor_path, theme, |condition| {
+                                        condition.matches(environment)
+                                    });
+                                let animated = sample_keyframe_values(
+                                    &sheet,
+                                    animation,
+                                    &self.registered_style_properties,
+                                    self.time,
+                                    reduced_motion,
+                                    &variables,
+                                );
+                                for property in self.registered_style_properties.properties() {
+                                    if let Some(value) = animated.get(&property.name) {
+                                        let _ = overrides.set(
+                                            &self.registered_style_properties,
+                                            &property.name,
+                                            value,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        registered_overrides.push(overrides);
+                    }
+                    let (computed_properties, property_errors) = sheet
+                        .registered_values_for_with_overrides(
+                            &path,
+                            theme,
+                            &self.registered_style_properties,
+                            &registered_overrides,
+                            |condition| condition.matches(environment),
+                        );
+                    registered_targets = computed_properties;
+                    let (transitions, transition_errors) = sheet.transitions_for(
+                        &path,
+                        &self.registered_style_properties,
+                        |condition| condition.matches(environment),
+                    );
+                    style_transitions = transitions;
+                    let mut variables = sheet
+                        .variables_for(&path, theme, |condition| condition.matches(environment));
+                    keyframe_variables = variables.clone();
+                    let (animation_spec, animation_errors) = sheet.animation_for_with_variables(
+                        &path,
+                        &self.registered_style_properties,
+                        &variables,
+                        |condition| condition.matches(environment),
+                    );
+                    let previous_animation = self
+                        .nodes
+                        .get(id)
+                        .and_then(|data| data.keyframe_animation.clone());
+                    keyframe_animation = match animation_spec {
+                        Some(spec)
+                            if previous_animation.as_ref().is_some_and(|previous| {
+                                previous.spec.name == spec.name
+                                    && previous.spec.duration.to_bits() == spec.duration.to_bits()
+                                    && previous.spec.delay.to_bits() == spec.delay.to_bits()
+                                    && previous.spec.timing == spec.timing
+                            }) =>
+                        {
+                            previous_animation
+                        }
+                        Some(spec) => Some(crate::nodes::ActiveKeyframeAnimation {
+                            spec,
+                            start_time: self.time,
+                        }),
+                        None => None,
+                    };
+                    let old_data = self.nodes.get(id);
+                    let old_visible = old_data
+                        .map(|data| data.registered_style_values.clone())
+                        .unwrap_or_default();
+                    let old_targets = old_data
+                        .map(|data| data.registered_style_targets.clone())
+                        .unwrap_or_default();
+                    let old_transitions = old_data
+                        .map(|data| data.active_style_transitions.clone())
+                        .unwrap_or_default();
+                    (registered_values, active_transitions) = resolve_registered_transitions(
+                        &self.registered_style_properties,
+                        &registered_targets,
+                        PreviousTransitions {
+                            visible: &old_visible,
+                            targets: &old_targets,
+                            active: &old_transitions,
+                        },
+                        &style_transitions,
+                        self.time,
+                        reduced_motion,
+                    );
+                    if let Some(animation) = &keyframe_animation {
+                        let animated_values = sample_keyframe_values(
+                            &sheet,
+                            animation,
+                            &self.registered_style_properties,
+                            self.time,
+                            reduced_motion,
+                            &variables,
+                        );
+                        for property in self.registered_style_properties.properties() {
+                            if let Some(value) = animated_values.get(&property.name) {
+                                let _ = registered_values.set(
+                                    &self.registered_style_properties,
+                                    &property.name,
+                                    value,
+                                );
+                            }
+                        }
+                        active_transitions.retain(|active| {
+                            animated_values.get(active.transition.property()).is_none()
+                        });
+                    }
+                    for property in self.registered_style_properties.properties() {
+                        if let Some(value) = registered_values.get(&property.name) {
+                            variables.set(&property.name, &value.to_source_value());
+                        }
+                    }
+                    let (base, errors) = sheet.style_for_with_variables(
+                        &path,
+                        effective.base,
+                        &variables,
+                        |condition| condition.matches(environment),
+                    );
+                    effective.base = base;
+                    let state_rule_matches = sheet.rules.iter().any(|rule| {
+                        rule.conditions
+                            .iter()
+                            .all(|condition| condition.matches(environment))
+                            && rule.selectors.iter().any(|selector| {
+                                selector.has_interaction_pseudo() && selector.matches(&path)
+                            })
+                    });
+                    for error in errors {
+                        self.warn_node(
+                            id,
+                            WarningKind::StyleDeclarationInvalid {
+                                property: error.property,
+                                value: error.value,
+                                line: error.location.line,
+                                column: error.location.column,
+                            },
+                            None,
+                        );
+                    }
+                    for error in property_errors {
+                        self.warn_node(
+                            id,
+                            WarningKind::StyleDeclarationInvalid {
+                                property: error.property,
+                                value: error.value,
+                                line: error.location.line,
+                                column: error.location.column,
+                            },
+                            None,
+                        );
+                    }
+                    for error in transition_errors {
+                        self.warn_node(
+                            id,
+                            WarningKind::StyleDeclarationInvalid {
+                                property: "transition".to_owned(),
+                                value: error.value,
+                                line: error.location.line,
+                                column: error.location.column,
+                            },
+                            None,
+                        );
+                    }
+                    for error in animation_errors {
+                        self.warn_node(
+                            id,
+                            WarningKind::StyleDeclarationInvalid {
+                                property: "animation".to_owned(),
+                                value: error.value,
+                                line: error.location.line,
+                                column: error.location.column,
+                            },
+                            None,
+                        );
+                    }
+                    if state_rule_matches {
+                        effective = StyleRules::new(effective.base);
+                    }
+                }
+                effective.user_override = self
+                    .nodes
+                    .get(id)
+                    .map_or_else(StylePatch::new, |data| data.user_style_override);
+                let mut inherited_changed = false;
+                {
+                    let Some(d) = self.nodes.ensure(id) else {
+                        continue;
+                    };
+                    inherited_changed |= self
+                        .registered_style_properties
+                        .properties()
+                        .iter()
+                        .filter(|property| property.inherits)
+                        .any(|property| {
+                            d.registered_style_values.get(&property.name)
+                                != registered_values.get(&property.name)
+                        });
+                    d.registered_style_values = registered_values;
+                    d.registered_style_targets = registered_targets;
+                    d.keyframe_variables = keyframe_variables;
+                    d.style_transitions = style_transitions;
+                    d.active_style_transitions = active_transitions;
+                    d.keyframe_animation = keyframe_animation;
+                    let animation_running =
+                        d.keyframe_animation.as_ref().is_some_and(|animation| {
+                            !self
+                                .style_settings
+                                .iter()
+                                .any(|name| name == "reduced-motion")
+                                && animation.spec.duration > 0.0
+                                && self.time
+                                    < animation.start_time
+                                        + f64::from(animation.spec.delay + animation.spec.duration)
+                        });
+                    if !d.active_style_transitions.is_empty() || animation_running {
+                        let _ = self.tree.mark_dirty(id, DirtyFlags::ANIMATE);
+                    }
+                    let rules = std::sync::Arc::new(effective);
+                    let rules_changed = d.rules.as_ref().is_none_or(|old| **old != *rules);
+                    if rules_changed {
+                        let relayout = d
+                            .rules
+                            .as_ref()
+                            .is_none_or(|old| old.base.layout != rules.base.layout);
+                        d.rules = Some(rules);
+                        if relayout {
+                            let _ = self.tree.mark_dirty(id, DirtyFlags::LAYOUT);
+                        }
+                    }
+                    let visual = d
+                        .rules
+                        .as_ref()
+                        .map(|r| r.resolve(d.state))
+                        .unwrap_or_default();
+                    if visual != d.visual {
+                        inherited_changed = visual.text.color != d.visual.text.color
+                            || visual.text.size.to_bits() != d.visual.text.size.to_bits();
+                        let relayout = !visual.text.same_layout(&d.visual.text);
+                        d.visual = visual;
+                        if relayout {
+                            d.measure.clear();
+                            d.text_layout = None;
+                            let _ = self.tree.mark_dirty(id, DirtyFlags::LAYOUT);
+                        }
+                        let _ = self.tree.mark_dirty(id, DirtyFlags::PAINT);
+                    }
+                }
+                if inherited_changed {
+                    let mut child = self.tree.first_child(id);
+                    while let Some(child_id) = child {
+                        let next = self.tree.next_sibling(child_id);
+                        // A child later in this depth-sorted batch will see the new parent style.
+                        // Otherwise queue it for the next batch in this same style stage.
+                        if !scratch.contains(&child_id) {
+                            let _ = self.tree.mark_dirty(child_id, DirtyFlags::STYLE);
+                        }
+                        child = next;
+                    }
+                }
+            }
+            scratch.clear();
+        }
+        self.scratch = scratch;
+        styled
+    }
+
+    fn child_index(&self, node: NodeId) -> u32 {
+        let parent = self.tree.parent(node);
+        let mut current = match parent {
+            Some(parent) => self.tree.first_child(parent),
+            None => self.tree.roots().next(),
+        };
+        let mut index = 0_u32;
+        while let Some(candidate) = current {
+            index = index.saturating_add(1);
+            if candidate == node {
+                return index;
+            }
+            current = self.tree.next_sibling(candidate);
+        }
+        0
+    }
+
+    /// Stage 6: sample active registered-property transitions at the frame's deterministic time.
+    pub(crate) fn stage_animate(&mut self) -> u32 {
+        let mut scratch = core::mem::take(&mut self.scratch);
+        scratch.clear();
+        let visited = self
             .tree
-            .visit_dirty(DirtyFlags::STYLE, |id| scratch.push(id));
+            .visit_dirty(DirtyFlags::ANIMATE, |id| scratch.push(id));
+        let reduced_motion = self
+            .style_settings
+            .iter()
+            .any(|name| name == "reduced-motion");
+        let sheet = self.style_sheet.clone();
         for &id in &scratch {
-            let Some(d) = self.nodes.ensure(id) else {
+            let Some(data) = self.nodes.get(id) else {
                 continue;
             };
-            let visual = d
-                .rules
-                .as_ref()
-                .map(|r| r.resolve(d.state))
-                .unwrap_or_default();
-            if visual != d.visual {
-                let relayout = !visual.text.same_layout(&d.visual.text);
-                d.visual = visual;
-                if relayout {
-                    d.measure.clear();
-                    d.text_layout = None;
-                    let _ = self.tree.mark_dirty(id, DirtyFlags::LAYOUT);
+            let mut values = data.registered_style_values.clone();
+            let active = data.active_style_transitions.clone();
+            let mut remaining = Vec::new();
+            let mut inherited_changed = false;
+            let mut visible_changed = false;
+            for entry in active {
+                let property = entry.transition.property();
+                let Some(registration) = self.registered_style_properties.get(property) else {
+                    continue;
+                };
+                let Ok(value) = entry.transition.sample(
+                    &self.registered_style_properties,
+                    self.time,
+                    reduced_motion,
+                ) else {
+                    continue;
+                };
+                let property_changed = values
+                    .get(property)
+                    .is_some_and(|previous| previous != value);
+                visible_changed |= property_changed;
+                inherited_changed |= registration.inherits && property_changed;
+                let _ = values.set(&self.registered_style_properties, property, value);
+                if !entry.transition.is_finished(self.time, reduced_motion)
+                    && remaining.try_reserve(1).is_ok()
+                {
+                    remaining.push(entry);
                 }
-                let _ = self.tree.mark_dirty(id, DirtyFlags::PAINT);
+            }
+            let keyframe_animation = data.keyframe_animation.clone();
+            let keyframe_variables = data.keyframe_variables.clone();
+            if let (Some(sheet), Some(animation)) = (sheet.as_deref(), keyframe_animation.as_ref())
+            {
+                let animated = sample_keyframe_values(
+                    sheet,
+                    animation,
+                    &self.registered_style_properties,
+                    self.time,
+                    reduced_motion,
+                    &keyframe_variables,
+                );
+                for property in self.registered_style_properties.properties() {
+                    let Some(value) = animated.get(&property.name) else {
+                        continue;
+                    };
+                    let property_changed = values
+                        .get(&property.name)
+                        .is_some_and(|previous| previous != value);
+                    visible_changed |= property_changed;
+                    inherited_changed |= property.inherits && property_changed;
+                    let _ = values.set(&self.registered_style_properties, &property.name, value);
+                }
+            }
+            if let Some(data) = self.nodes.get_mut(id) {
+                data.registered_style_values = values;
+                data.active_style_transitions = remaining;
+            }
+            if inherited_changed {
+                let mut child = self.tree.first_child(id);
+                while let Some(child_id) = child {
+                    let next = self.tree.next_sibling(child_id);
+                    let _ = self.tree.mark_dirty(child_id, DirtyFlags::STYLE);
+                    child = next;
+                }
+            }
+            if visible_changed {
+                let _ = self.tree.mark_dirty(id, DirtyFlags::STYLE);
+            }
+            if self.nodes.get(id).is_some_and(|data| {
+                !data.active_style_transitions.is_empty()
+                    || data.keyframe_animation.as_ref().is_some_and(|animation| {
+                        !reduced_motion
+                            && animation.spec.duration > 0.0
+                            && self.time
+                                < animation.start_time
+                                    + f64::from(animation.spec.delay + animation.spec.duration)
+                    })
+            }) {
+                let _ = self.tree.mark_dirty(id, DirtyFlags::ANIMATE);
             }
         }
         scratch.clear();
         self.scratch = scratch;
-        u32::try_from(n).unwrap_or(u32::MAX)
+        u32::try_from(visited).unwrap_or(u32::MAX)
     }
 
     /// Stage 5: relayout when anything layout-relevant changed, then place nodes on screen.
@@ -156,11 +785,19 @@ impl Ui {
         self.nodes.geom_pass = self.nodes.geom_pass.wrapping_add(1);
         let pass = self.nodes.geom_pass;
         let scale = self.scale;
+        let safe_min = Vec2::new(self.safe_area.left, self.safe_area.top);
+        let safe_size = Size::new(
+            (self.viewport.width - self.safe_area.horizontal()).max(0.0),
+            (self.viewport.height - self.safe_area.vertical()).max(0.0),
+        );
         let full = ClipRect::from_rect(Rect::new(
-            Vec2::ZERO,
-            Vec2::new(self.viewport.width * scale, self.viewport.height * scale),
+            Vec2::new(safe_min.x * scale, safe_min.y * scale),
+            Vec2::new(
+                (safe_min.x + safe_size.width) * scale,
+                (safe_min.y + safe_size.height) * scale,
+            ),
         ));
-        let full_logical = Rect::new(Vec2::ZERO, self.viewport.to_vec2());
+        let full_logical = Rect::from_origin_size(safe_min, safe_size);
         let mut stack = core::mem::take(&mut self.geo_stack);
         stack.clear();
         // Roots in reverse so that they pop in order.
@@ -170,7 +807,10 @@ impl Ui {
         for &r in roots.iter().rev() {
             stack.push(GeoItem {
                 node: r,
-                origin: [0.0, 0.0],
+                origin: [
+                    f64::from(self.safe_area.left),
+                    f64::from(self.safe_area.top),
+                ],
                 clip: full,
                 clip_logical: full_logical,
             });
@@ -380,8 +1020,31 @@ impl Ui {
         // Draw lists, in tree order of slots (deterministic), sequentially: text glyphs go
         // through the atlas.
         let mut glyphs_deferred = false;
-        for &id in &dirty {
-            glyphs_deferred |= self.build_draw_list(id);
+        let budget = self.settings.mount_units_per_frame.max(1);
+        let mut mounted = 0_u32;
+        let mut mounts_deferred = 0_u32;
+        let limit = usize::try_from(budget)
+            .unwrap_or(usize::MAX)
+            .min(dirty.len());
+        for index in limit..dirty.len() {
+            if let Some(&id) = dirty.get(index).copied().as_ref() {
+                if let Some(d) = self.nodes.get_mut(id) {
+                    d.repaint = true;
+                }
+                mounts_deferred = mounts_deferred.saturating_add(1);
+            }
+        }
+        for index in 0..limit {
+            if let Some(&id) = dirty.get(index) {
+                glyphs_deferred |= self.build_draw_list(id);
+                mounted = mounted.saturating_add(1);
+            }
+        }
+        dirty.truncate(limit);
+        self.report.counters_mut().mounted = mounted;
+        self.report.counters_mut().mounts_deferred = mounts_deferred;
+        if mounts_deferred > 0 {
+            self.any_repaint = true;
         }
         if glyphs_deferred {
             // Ask for another frame: the deferred glyphs come next frame.
