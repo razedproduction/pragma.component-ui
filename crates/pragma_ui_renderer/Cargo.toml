@@ -18,6 +18,9 @@ pragma_renderer = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+# The examples and the GPU test reach a device through native Vulkan (DECISIONS.md #71); the
+# library leaves the provider to the application.
+pragma_renderer = { workspace = true, features = ["native"] }
 # The `ui_gallery_gpu` example: the widget gallery of `pragma_ui` through a real renderer.
 pragma_ui = { workspace = true }
 png = { workspace = true }

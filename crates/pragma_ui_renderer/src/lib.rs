@@ -3,6 +3,9 @@
 //! [`UiMesh`](pragma_ui_core::mesh::UiMesh) and its texture pages — to the renderer's UI path
 //! (renderer slice R2, renderer DECISIONS #35, #55, #56).
 //!
+//! It chooses no provider: an application enables the feature `native` of `pragma_renderer` for
+//! native Vulkan and hands the renderer an adapter (DECISIONS.md #71).
+//!
 //! **Status: editor slice U4b.** [`UiBridge`] is the whole mapping, recorded as commands:
 //!
 //! | UI output | Renderer command |

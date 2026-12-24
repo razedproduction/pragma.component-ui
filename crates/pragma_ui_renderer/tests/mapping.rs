@@ -387,7 +387,7 @@ fn invalidate_recreates_and_release_frees() -> Res {
     atlas[0].clear_dirty();
     images.clear_frame();
 
-    // A device loss: the renderer's pages are gone. Everything comes back from the CPU copies.
+    // Another renderer: it has no pages. Everything comes from the CPU copies.
     bridge.invalidate();
     r.pages.clear();
     let out = UiOutput::new(&m, Consumed::NONE, &[], &rep).with_textures(UiTextures::new(

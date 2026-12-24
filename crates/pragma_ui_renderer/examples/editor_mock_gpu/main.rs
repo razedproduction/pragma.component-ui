@@ -13,11 +13,19 @@
 //! (renderer, software rasterizer, difference ×4) for the screenshots. The session runs on 1 and
 //! 4 workers: mesh hashes and read-back pixels must be equal frame by frame.
 //!
+//! In the second run the device is lost in one frame and made again by the renderer, without a
+//! word to the bridge: the pictures stay equal.
+//!
 //! ```text
-//! cargo run --release -p pragma_ui_renderer --example editor_mock_gpu -- --adapter lavapipe --out target/ui-e3
-//! cargo run --release -p pragma_ui_renderer --example editor_mock_gpu -- --adapter warp --out target/ui-e3
 //! cargo run --release -p pragma_ui_renderer --example editor_mock_gpu                    # null backend, no images
+//! cargo run --release -p pragma_ui_renderer --example editor_mock_gpu -- --adapter lavapipe --out target/ui-e3
+//! cargo run --release -p pragma_ui_renderer --example editor_mock_gpu -- --adapter any --size 1920x1080 --validation
 //! ```
+//!
+//! The GPU is reached through native Vulkan (DECISIONS.md #71). `--adapter any` takes a discrete
+//! GPU if there is one; anything but `null`, `any` and `lavapipe` is a part of the device's name.
+//! `--size` is the window (default 1280x760). `--validation` runs under the Khronos validation
+//! layer with its synchronization checks and fails on any message.
 
 // An example: a failure is reported by `main`; indexing is on buffers it sized itself.
 #![allow(
@@ -33,6 +41,8 @@
     missing_docs
 )]
 
+#[path = "../support/gpu.rs"]
+mod gpu;
 #[path = "../../../pragma_ui/examples/ui_gallery/raster.rs"]
 mod raster;
 #[path = "../../../pragma_ui/examples/editor_mock/scene.rs"]
@@ -42,15 +52,14 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use gpu::{Part, Times};
 use pragma_renderer::core::{
     FrameInput, FrameOutcome, ImageData, ImageFormat, RenderFeature, RenderTarget, Renderer,
     RendererDescriptor, SurfaceDesc,
 };
 use pragma_renderer::d2::{UiCommands as _, UiFrame, UiRenderer, UiTexture, UiVertex as RVertex};
 use pragma_renderer::pragma_math::Vec2 as RVec2;
-use pragma_renderer::pragma_rhi::{
-    Adapter, Backend, Backends, DeviceType, Instance, InstanceDescriptor,
-};
+use pragma_ui::core::geometry::Size;
 use pragma_ui::core::texture::{TextureFormat, TexturePage};
 use pragma_ui::prelude::*;
 use pragma_ui_renderer::UiBridge;
@@ -59,38 +68,10 @@ use scene::{App, BACKGROUND, SCENE_SIZE, SCENE_TEXTURE, Script, VIEWPORT, scene_
 /// Frames after the session ends.
 const TAIL: u32 = 8;
 
+/// The frame of the second run whose device is lost: new glyphs wait to be uploaded.
+const LOSS: u32 = 86;
+
 type Res<T> = Result<T, Box<dyn Error>>;
-
-// -------------------------------------------------------------------------------------------
-// The adapter.
-
-/// The name of a software adapter.
-fn software_name(adapter: &Adapter) -> Option<&'static str> {
-    let info = adapter.info();
-    match (info.backend, info.device_type) {
-        (Backend::Dx12, DeviceType::Cpu) => Some("warp"),
-        (Backend::Vulkan, DeviceType::Cpu) if info.name.contains("llvmpipe") => Some("lavapipe"),
-        (Backend::Null, _) => Some("null"),
-        _ => None,
-    }
-}
-
-fn adapter(name: &str) -> Res<(Instance, Adapter)> {
-    let instance = if name == "null" {
-        Instance::new(&InstanceDescriptor::null())
-    } else {
-        Instance::new(&InstanceDescriptor {
-            backends: Backends::VULKAN | Backends::DX12,
-            ..InstanceDescriptor::default()
-        })
-    };
-    let adapter = instance
-        .adapters()
-        .into_iter()
-        .find(|a| name == "any" || software_name(a) == Some(name))
-        .ok_or_else(|| format!("the `{name}` adapter is not present"))?;
-    Ok((instance, adapter))
-}
 
 // -------------------------------------------------------------------------------------------
 // The session.
@@ -214,16 +195,26 @@ fn side_by_side(gpu: &[u8], soft: &[u8], width: u32, height: u32) -> raster::Can
 
 struct Run<'a> {
     adapter: &'a str,
+    /// The window, in logical pixels.
+    viewport: Size,
     workers: usize,
+    /// The frame whose first try finds the device lost.
+    loss: Option<u32>,
     out: Option<&'a Path>,
 }
 
-fn run(options: &Run<'_>, totals: &mut Totals, diffs: &mut Vec<(u32, Diff)>) -> Res<Hashes> {
-    let (_instance, adapter) = adapter(options.adapter)?;
-    let gpu = options.adapter != "null";
+fn run(
+    options: &Run<'_>,
+    totals: &mut Totals,
+    times: &mut Times,
+    diffs: &mut Vec<(u32, Diff)>,
+) -> Res<Hashes> {
+    let (_instance, adapter) = gpu::open(options.adapter)?;
+    let reads = options.adapter != "null";
     let features: Vec<Box<dyn RenderFeature>> = vec![Box::new(UiRenderer::new())];
     let mut renderer = Renderer::new(&adapter, &RendererDescriptor::default(), features)?;
-    let size = (VIEWPORT.width as u32, VIEWPORT.height as u32);
+    let viewport = options.viewport;
+    let size = (viewport.width as u32, viewport.height as u32);
     let surface = renderer.add_offscreen_surface(&SurfaceDesc {
         width: size.0,
         height: size.1,
@@ -275,10 +266,12 @@ fn run(options: &Run<'_>, totals: &mut Totals, diffs: &mut Vec<(u32, Diff)>) -> 
         if script.done() {
             tail += 1;
         }
-        let input = UiInput::new(f64::from(frame) / 30.0, VIEWPORT)
+        let input = UiInput::new(f64::from(frame) / 30.0, viewport)
             .with_dt(1.0 / 30.0)
             .with_events(&events);
-        let output = ui.frame_with(&pool, &input, |im| app.build(im))?;
+        let output = times.time(Part::Ui, || {
+            ui.frame_with(&pool, &input, |im| app.build(im))
+        })?;
         for w in output.report.warnings() {
             eprintln!("frame {frame}: {w}");
         }
@@ -286,9 +279,23 @@ fn run(options: &Run<'_>, totals: &mut Totals, diffs: &mut Vec<(u32, Diff)>) -> 
 
         // The bridge: pages and the frame as commands.
         let mut commands = renderer.commands();
-        let sent = bridge.update(&mut commands, &output, size)?;
-        renderer.apply(commands)?;
-        let report = renderer.render(&pool, &input_frame)?;
+        let sent = times.time(Part::Bridge, || bridge.update(&mut commands, &output, size))?;
+        if options.loss == Some(frame) {
+            // The commands wait in the renderer while the device is made again; the bridge is
+            // told nothing.
+            renderer.apply(commands)?;
+            renderer.simulate_device_loss();
+            match renderer.render(&pool, &input_frame) {
+                Err(e) if e.is_device_lost() => {}
+                other => return Err(format!("a lost device: {other:?}").into()),
+            }
+            renderer.recover(&adapter)?;
+            commands = renderer.commands();
+        }
+        let report = times.time(Part::Render, || {
+            renderer.apply(commands)?;
+            renderer.render(&pool, &input_frame)
+        })?;
         input_frame = input_frame.next(1.0 / 30.0);
         if report.outcome != FrameOutcome::Presented {
             return Err(format!("frame {frame}: {:?}", report.outcome).into());
@@ -317,23 +324,25 @@ fn run(options: &Run<'_>, totals: &mut Totals, diffs: &mut Vec<(u32, Diff)>) -> 
             );
         }
         frame += 1;
-        if !gpu {
+        if !reads {
             continue;
         }
-        let texels = renderer.read_surface(surface)?;
+        let texels = times.time(Part::Readback, || renderer.read_surface(surface))?;
         hashes.pixels.push(fnv(&texels));
         let Some(out) = options.out else { continue };
         let frame = frame - 1;
 
         // The software rasterizer on the same output.
-        let mut soft = raster::Canvas::new(size.0, size.1, BACKGROUND);
-        raster::draw_with_externals(
-            &mut soft,
-            output.mesh,
-            &output.textures,
-            &[(SCENE_TEXTURE, &soft_texture)],
-        );
-        let soft = soft.rgba8();
+        let soft = times.time(Part::Rasterizer, || {
+            let mut soft = raster::Canvas::new(size.0, size.1, BACKGROUND);
+            raster::draw_with_externals(
+                &mut soft,
+                output.mesh,
+                &output.textures,
+                &[(SCENE_TEXTURE, &soft_texture)],
+            );
+            soft.rgba8()
+        });
         let diff = compare(&texels, &soft, size.0, app.targets.viewport);
         // The drop hint of a dragged tab is a large translucent area: blended in linear light by
         // the renderer and in sRGB values by the rasterizer, it differs by design (DECISIONS.md
@@ -341,21 +350,23 @@ fn run(options: &Run<'_>, totals: &mut Totals, diffs: &mut Vec<(u32, Diff)>) -> 
         if !app.targets.dragging {
             diffs.push((frame, diff));
         }
-        let image = canvas(&texels, size.0, size.1);
-        if let Some(name) = script.shot {
-            raster::save_png(&image, &out.join(format!("{name}.png")))?;
+        times.time(Part::Images, || -> Res<()> {
+            let image = canvas(&texels, size.0, size.1);
+            if let Some(name) = script.shot {
+                raster::save_png(&image, &out.join(format!("{name}.png")))?;
+                raster::save_png(
+                    &side_by_side(&texels, &soft, size.0, size.1),
+                    &out.join(format!("compare_{frame:04}_{name}.png")),
+                )?;
+            }
+            let mut with_cursor = image;
+            let p = script.pointer();
+            raster::draw_cursor(&mut with_cursor, p.x, p.y, 1.0);
             raster::save_png(
-                &side_by_side(&texels, &soft, size.0, size.1),
-                &out.join(format!("compare_{frame:04}_{name}.png")),
-            )?;
-        }
-        let mut with_cursor = image;
-        let p = script.pointer();
-        raster::draw_cursor(&mut with_cursor, p.x, p.y, 1.0);
-        raster::save_png(
-            &with_cursor,
-            &out.join(format!("frames/frame_{frame:04}.png")),
-        )?;
+                &with_cursor,
+                &out.join(format!("frames/frame_{frame:04}.png")),
+            )
+        })?;
     }
     // Shutdown: the bridge frees its pages and clears its layer.
     let mut commands = renderer.commands();
@@ -370,18 +381,31 @@ fn run(options: &Run<'_>, totals: &mut Totals, diffs: &mut Vec<(u32, Diff)>) -> 
 
 struct Options {
     adapter: String,
+    viewport: Size,
+    /// The arguments but `--validation`, if it was given.
+    validation: Option<Vec<String>>,
     out: Option<PathBuf>,
 }
 
 fn options() -> Res<Options> {
     let mut options = Options {
         adapter: "null".to_owned(),
+        viewport: VIEWPORT,
+        validation: None,
         out: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--adapter" => options.adapter = args.next().ok_or("--adapter needs a name")?,
+            "--size" => {
+                let (w, h) = gpu::parse_size(&args.next().ok_or("--size needs WIDTHxHEIGHT")?)?;
+                options.viewport = Size::new(w as f32, h as f32);
+            }
+            "--validation" => {
+                let rest = std::env::args().skip(1).filter(|a| a != "--validation");
+                options.validation = Some(rest.collect());
+            }
             "--out" => options.out = Some(args.next().ok_or("--out needs a directory")?.into()),
             other => return Err(format!("unknown argument `{other}`").into()),
         }
@@ -391,35 +415,47 @@ fn options() -> Res<Options> {
 
 fn main() -> ExitCode {
     let result = options().and_then(|options| {
-        let (_, adapter_info) = adapter(&options.adapter)?;
+        if let Some(args) = &options.validation {
+            return gpu::validated(args);
+        }
+        let (_, adapter_info) = gpu::open(&options.adapter)?;
         let info = adapter_info.info();
         println!("adapter: {:?} {}", info.backend, info.name);
-        let out = options.out.as_ref().map(|o| o.join(&options.adapter));
+        // A part of a device's name may hold what a path may not.
+        let name = options.adapter.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+        let out = options.out.as_ref().map(|o| o.join(&name));
         let mut totals = Totals::default();
+        let mut times = Times::default();
         let mut diffs = Vec::new();
         let one = run(
             &Run {
                 adapter: &options.adapter,
+                viewport: options.viewport,
                 workers: 1,
+                loss: None,
                 out: out.as_deref(),
             },
             &mut totals,
+            &mut times,
             &mut diffs,
         )?;
         let four = run(
             &Run {
                 adapter: &options.adapter,
+                viewport: options.viewport,
                 workers: 4,
+                loss: Some(LOSS),
                 out: None,
             },
             &mut Totals::default(),
+            &mut Times::default(),
             &mut Vec::new(),
         )?;
         if one != four {
-            return Err("mesh or pixel hashes differ between 1 and 4 workers".into());
+            return Err("mesh or pixel hashes differ on 4 workers with a lost device".into());
         }
         println!(
-            "editor_mock_gpu: {} frames, {} sent to the renderer, {} pages created, {} partial updates, {} bytes uploaded, {} UI batches drawn; equal on 1 and 4 workers",
+            "editor_mock_gpu: {} frames, {} sent to the renderer, {} pages created, {} partial updates, {} bytes uploaded, {} UI batches drawn; equal on 1 and 4 workers, the latter with the device lost in frame {LOSS}",
             one.mesh.len(),
             totals.frames_sent,
             totals.pages_created,
@@ -427,6 +463,7 @@ fn main() -> ExitCode {
             totals.bytes_uploaded,
             totals.ui_batches
         );
+        times.print();
         if !diffs.is_empty() {
             let worst = diffs
                 .iter()
@@ -449,10 +486,10 @@ fn main() -> ExitCode {
         if let Some(out) = &out {
             println!("written to {}", out.display());
         }
-        Ok(())
+        Ok(ExitCode::SUCCESS)
     });
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(e) => {
             eprintln!("editor_mock_gpu: {e}");
             ExitCode::FAILURE

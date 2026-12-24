@@ -33,3 +33,21 @@ pragma_ui_renderer = 5   # the pragma_renderer bridge: UiMesh and texture pages 
 # Deliberately accepted exceptions to the "no C/C++" rule.
 [purity.accepted]
 generator = "via pragma_core -> pragma_sync -> loom, only under cfg(loom) (pragma.core DECISIONS #7, #12); never reaches users' binaries (DECISIONS.md #5)"
+
+# What Cargo.lock may hold: every feature, every platform and the dev dependencies
+# (DECISIONS.md #71). A name ending in `*` stands for every name that begins so.
+[graph]
+# The GPU is reached through native Vulkan only.
+forbidden = ["wgpu*"]
+# One revision each, so the types of the bridge's API are those of the renderer's user.
+single = ["pragma_math", "pragma_renderer", "pragma_renderer_core", "pragma_rhi", "pragma_rhi_vk"]
+
+# Crates only the named ones may depend on.
+[graph.only_through]
+# Only the bridge knows the renderer (DECISIONS.md #12), only the renderer the RHI.
+pragma_renderer = ["pragma_ui_renderer"]
+pragma_renderer_core = ["pragma_renderer", "pragma_renderer_2d"]
+pragma_rhi = ["pragma_renderer", "pragma_renderer_core", "pragma_rhi_vk"]
+pragma_rhi_vk = ["pragma_rhi"]
+# pragma_rhi checks SPIR-V with naga whatever the provider, so it cannot be absent.
+naga = ["pragma_rhi", "pragma_rhi_vk"]
