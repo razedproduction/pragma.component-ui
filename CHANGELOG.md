@@ -6,6 +6,19 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioni
 
 ### Changed
 
+- **The GPU is reached through native Vulkan** (DECISIONS #71): `pragma_renderer` pinned to
+  `fc9af58c`; wgpu is built nowhere. The API of `pragma_ui_renderer` is unchanged. An application
+  turns on the renderer's `native` feature and opens `Provider::Native` with
+  `Instance::try_new`; `Instance::new` finds no adapter.
+- After a lost device `UiBridge` is told nothing: `Renderer::recover` restores pages and layers.
+  `UiBridge::invalidate` is for another renderer only; after a recovery it would leak pages. To
+  resend to the same renderer, `release` and update.
+- `ui_gallery_gpu` and `editor_mock_gpu`: `--adapter` takes `any` or a part of a device's name
+  (`warp` is gone), new `--size` and `--validation`, a lost device in the second run, the time of
+  every part of the frame.
+- CI draws on lavapipe under the validation layer, a job per example; nothing is drawn on Windows
+  any more (WARP has no Vulkan). The artifacts `ui-u4b-media` and `ui-e3-media` hold `lavapipe/`
+  only.
 - `pragma_renderer` pinned to renderer `main` after its PR #6 (`0c6a5d81`, DECISIONS #70): cheaper,
   bounded debug lines; the UI path's API is unchanged.
 - `pragma_renderer` pinned to the merge of renderer slice R3 (`5497e5ef`, DECISIONS #69) instead
@@ -13,6 +26,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioni
 
 ### Added
 
+- Pixel tests of the bridge (`tests/gpu.rs`, on the device `PRAGMA_UI_GPU` names), and a check of
+  `Cargo.lock` against `[graph]` in `layers.toml` in the audit (DECISIONS #71).
 - Editor slice U5 (roadmap M7 and M6, DECISIONS #64–#68): the editor shell widgets.
   - Viewport nodes: `ExternalTexture`, `TextureRef::External`, `DrawCmd::External`,
     `Ui::set_external_texture`; `UiBridge::set_external` maps a handle to `UiTexture::Asset` or a

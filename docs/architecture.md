@@ -571,9 +571,17 @@ The `pragma_ui_renderer` bridge (layer 5) connects a `Ui` to `pragma_renderer`:
 The bridge is a call per frame (`UiBridge::update(&mut commands, &output, layout_size)`, U4b)
 plus setup; it holds no frame logic and does not re-send an unchanged frame. A different renderer implements the same mapping.
 
-**GPU state loss** (DECISIONS #52): the UI keeps CPU copies of its atlas pages and last mesh; after
-the renderer recovers from a device loss (renderer DECISIONS #14), or when the UI is attached to a
-new renderer, the bridge calls `Ui::invalidate_output()` and the next frame re-uploads everything.
+The GPU is reached through native Vulkan: the application opens `pragma_rhi`'s
+`Provider::Native` and hands the adapter to the renderer; the bridge sees neither, and wgpu is
+built nowhere (DECISIONS #71, checked by `tools/audit_workspace.py` against `[graph]` in
+`layers.toml`).
+
+**GPU state loss** (DECISIONS #52, #71): `Renderer::recover` restores the texture pages and the
+layers under the ids they had, so after a lost device the bridge and the `Ui` do nothing. To send
+everything again to the **same** renderer, call `UiBridge::release` and then `update`: the old pages
+are freed and the CPU copies the UI keeps are sent anew. For **another** renderer the bridge forgets
+the one before with `UiBridge::invalidate`. `invalidate` after a recovery of the same renderer
+would leak the pages, since nothing frees the restored ones.
 
 ### Renderer additions (planned upstream work)
 
@@ -608,7 +616,7 @@ or a **degradation** recorded in the `UiReport`. From the game's point of view:
 | a cache reaches its budget | least-recently-used entries are evicted (DECISIONS #40); hit rates in the report |
 | hostile player text (zalgo, bidi spoofing, huge strings) | limits truncate it, the sanitizer neutralizes it (DECISIONS #42); a warning |
 | a sheet, theme or recording of an unknown version | refused with an error naming the version (DECISIONS #49) |
-| the renderer lost its device | `invalidate_output`, everything re-uploaded next frame (DECISIONS #52) |
+| the renderer lost its device | nothing to do here: `Renderer::recover` restores pages and layers (DECISIONS #71) |
 
 No call blocks: font parsing, atlas rasterization and style reloads complete asynchronously and
 are installed at the start of a later frame. Diagnostics are counters and a bounded ring of
@@ -683,7 +691,7 @@ tests can assert "no warnings" and telemetry can aggregate them.
 - **Headless by construction**: the UI needs no window and no GPU; the whole frame runs in CI.
 - **Mesh hashes**: every frame's `UiMesh` (vertices, indices, batches) is hashed; examples and
   replays compare hashes on 1 and N workers and across commits that do not change visuals.
-- **Golden images** (M6, through the bridge): screens rendered on WARP and lavapipe compared to
+- **Golden images** (M6, through the bridge): screens rendered on lavapipe compared to
   per-adapter hashes, as pragma_rhi and the renderer do.
 - **Oracles** (proptest and cargo-fuzz): layout against **Taffy** as a reference implementation
   of flexbox and grid (a dev-dependency only, on the subset both implement); the PSS parser

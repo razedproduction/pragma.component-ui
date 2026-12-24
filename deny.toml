@@ -52,8 +52,10 @@ deny = [
 unknown-registry = "deny"
 unknown-git = "deny"
 # Unpublished siblings, pinned by `rev` in Cargo.toml (DECISIONS.md #63): the renderer of the
-# `pragma_ui_renderer` bridge and the math crate it brings (one revision in the whole tree).
+# `pragma_ui_renderer` bridge, and the RHI (until its 2.0 is published) and the math crate it
+# brings (one revision of each in the whole tree, DECISIONS.md #71).
 allow-git = [
     "https://github.com/razedproduction/pragma.component-renderer",
+    "https://github.com/razedproduction/pragma.component-rhi",
     "https://github.com/razedproduction/pragma.component-math",
 ]

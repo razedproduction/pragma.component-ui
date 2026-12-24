@@ -5,21 +5,29 @@ on:
     branches: [main]
   pull_request:
 
+# A new push to a pull request ends the run it supersedes; runs of `main` all finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
   RUSTDOCFLAGS: -D warnings
 
-# The checks every pragma repository runs on every PR, plus `ui_sim --verify` (from M1) and the
+# The checks every pragma repository runs on every PR, plus `ui_sim --verify` (from M1), the
 # `ui_gallery` screenshots and video as the `ui-e2-media` artifact (editor slices U2–U4), and the
-# same gallery through the real renderer (`pragma_ui_renderer`'s `ui_gallery_gpu`) on WARP and
-# lavapipe as the `ui-u4b-media` artifact (U4b), and the mock editor of the editor shell widgets
-# (`editor_mock_gpu`) on both as the `ui-e3-media` artifact (U5). Replays with mesh hashes (M2), golden images
-# through the renderer bridge (M6), fuzzing, semver-checks and the bench gate (M8) join in their
-# milestones (docs/roadmap.md), as in pragma.core and pragma.component-rhi.
+# GPU through the real renderer on native Vulkan: `ui_gallery_gpu` (artifact `ui-u4b-media`) and
+# `editor_mock_gpu` (`ui-e3-media`) on lavapipe under the validation layer, a job each
+# (DECISIONS.md #71). Replays with mesh hashes (M2), golden images through the renderer bridge
+# (M6), fuzzing, semver-checks and the bench gate (M8) join in their milestones
+# (docs/roadmap.md), as in pragma.core and pragma.component-rhi.
 #
-# pragma_renderer and pragma_math are public git dependencies pinned by `rev`: no token
-# (DECISIONS.md #63).
+# Windows builds everything and runs every test that needs no GPU. Nothing is drawn there: a hosted
+# Windows runner has no Vulkan driver, and WARP is Direct3D 12 only.
+#
+# pragma_renderer, pragma_rhi and pragma_math are public git dependencies pinned by `rev`: no
+# token (DECISIONS.md #63). Caches are written by `main` only; pull requests read them.
 
 jobs:
   check:
@@ -35,6 +43,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup show # installs the toolchain pinned in rust-toolchain.toml
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --workspace --all-features
@@ -56,6 +66,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       # The widget gallery drawn by the example's software rasterizer, a scripted session as
       # PNG frames (equal mesh hashes on 1 and 4 workers), and the frames as a video.
@@ -78,88 +90,63 @@ jobs:
             target/ui-e2-media/frames/
           if-no-files-found: error
 
-  gpu-media:
-    name: Gallery through the renderer on ${{ matrix.adapter }} (images, video)
+  gpu:
+    name: ${{ matrix.example }} on native Vulkan (lavapipe, validated)
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            adapter: warp
-          - os: ubuntu-latest
-            adapter: lavapipe
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+          # The widget gallery and its scripted session (U4b).
+          - example: ui_gallery_gpu
+            artifact: ui-u4b-media
+            video: ui_gallery_gpu
+            gif: fps=15
+          # The mock editor (U5): menu bar, docks, tree, viewport, property grid, log, context
+          # menu, a tab dragged to another dock.
+          - example: editor_mock_gpu
+            artifact: ui-e3-media
+            video: editor_mock
+            gif: fps=15,scale=960:-1:flags=lanczos
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
-      # The software adapter is required, so a runner without it fails instead of passing
-      # silently: WARP (D3D12) on Windows, lavapipe (Mesa's Vulkan llvmpipe) on Linux, as in
-      # pragma.component-renderer. ffmpeg is a tool of this job only.
-      - name: lavapipe and ffmpeg
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers ffmpeg
-      - name: ffmpeg
-        if: runner.os == 'Windows'
-        run: choco install ffmpeg -y --no-progress
-      # The widget gallery and its scripted session through `UiBridge` and the renderer's UI path
-      # on an offscreen surface: mesh and pixel hashes equal on 1 and 4 workers, every frame
-      # compared with the software rasterizer, screenshots and frames as PNG.
-      - name: ui_gallery_gpu (${{ matrix.adapter }})
-        run: cargo run --release -p pragma_ui_renderer --example ui_gallery_gpu -- --adapter ${{ matrix.adapter }} --out target/ui-u4b
+        with:
+          key: ${{ matrix.example }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # lavapipe is Mesa's Vulkan llvmpipe. The adapter is required, so a runner without it fails
+      # instead of passing silently.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-validationlayers ffmpeg
+      - run: cargo build --release -p pragma_ui_renderer --example ${{ matrix.example }}
+      # The bridge's pixels: scissor, blending, sRGB, the life of texture pages, a lost device.
+      - name: tests of the bridge on the device
+        if: matrix.example == 'ui_gallery_gpu'
+        env:
+          PRAGMA_UI_GPU: lavapipe
+        run: python3 tools/validated.py --lavapipe -- cargo test --release -p pragma_ui_renderer --test gpu
+      # The scripted session through `UiBridge` and the renderer's UI path on an offscreen
+      # surface: mesh and pixel hashes equal on 1 worker and on 4 with the device lost on the way,
+      # every frame compared with the software rasterizer, screenshots and frames as PNG. Fails on
+      # any message of the validation layer, and without a sign of synchronization validation.
+      - name: ${{ matrix.example }}
+        run: cargo run --release -p pragma_ui_renderer --example ${{ matrix.example }} -- --adapter lavapipe --validation --out target/gpu
       - name: video
-        shell: bash
         run: |
-          src="target/ui-u4b/${{ matrix.adapter }}"
-          out="target/media/${{ matrix.adapter }}"
+          src=target/gpu/lavapipe
+          out=target/media/lavapipe
           mkdir -p "$out"
           cp "$src"/*.png "$out/"
-          cp -r "$src/frames" "$out/frames"
-          ffmpeg -loglevel error -y -framerate 30 -i "$src/frames/frame_%04d.png" -c:v libx264 -pix_fmt yuv420p -movflags +faststart -vf "pad=ceil(iw/2)*2:ceil(ih/2)*2" "$out/ui_gallery_gpu.mp4"
-          ffmpeg -loglevel error -y -framerate 30 -i "$src/frames/frame_%04d.png" -vf "fps=15,split[a][b];[a]palettegen[p];[b][p]paletteuse" "$out/ui_gallery_gpu.gif"
+          if [ "${{ matrix.example }}" = ui_gallery_gpu ]; then cp -r "$src/frames" "$out/frames"; fi
+          ffmpeg -loglevel error -y -framerate 30 -i "$src/frames/frame_%04d.png" -c:v libx264 -pix_fmt yuv420p -movflags +faststart -vf "pad=ceil(iw/2)*2:ceil(ih/2)*2" "$out/${{ matrix.video }}.mp4"
+          ffmpeg -loglevel error -y -framerate 30 -i "$src/frames/frame_%04d.png" -vf "${{ matrix.gif }},split[a][b];[a]palettegen[p];[b][p]paletteuse" "$out/${{ matrix.video }}.gif"
           ls -l "$out"
       - uses: actions/upload-artifact@v4
         with:
-          name: ui-u4b-media-${{ matrix.adapter }}
+          name: ${{ matrix.artifact }}
           path: target/media
           if-no-files-found: error
-      # The mock editor of slice U5 (menu bar, docks, tree, viewport, property grid, log, context
-      # menu, a tab dragged to another dock) through the renderer: screenshots, frames, video.
-      - name: editor_mock_gpu (${{ matrix.adapter }})
-        run: cargo run --release -p pragma_ui_renderer --example editor_mock_gpu -- --adapter ${{ matrix.adapter }} --out target/ui-e3
-      - name: editor video
-        shell: bash
-        run: |
-          src="target/ui-e3/${{ matrix.adapter }}"
-          out="target/e3-media/${{ matrix.adapter }}"
-          mkdir -p "$out"
-          cp "$src"/*.png "$out/"
-          ffmpeg -loglevel error -y -framerate 30 -i "$src/frames/frame_%04d.png" -c:v libx264 -pix_fmt yuv420p -movflags +faststart -vf "pad=ceil(iw/2)*2:ceil(ih/2)*2" "$out/editor_mock.mp4"
-          ffmpeg -loglevel error -y -framerate 30 -i "$src/frames/frame_%04d.png" -vf "fps=15,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" "$out/editor_mock.gif"
-          ls -l "$out"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ui-e3-media-${{ matrix.adapter }}
-          path: target/e3-media
-          if-no-files-found: error
-
-  gpu-media-merge:
-    name: ui-u4b-media and ui-e3-media
-    needs: gpu-media
-    runs-on: ubuntu-latest
-    steps:
-      # One artifact with both adapters: `warp/` and `lavapipe/`, each with PNGs, frames, MP4 and
-      # GIF.
-      - uses: actions/upload-artifact/merge@v4
-        with:
-          name: ui-u4b-media
-          pattern: ui-u4b-media-*
-      # The mock editor (U5): `warp/` and `lavapipe/`, each with PNGs, MP4 and GIF.
-      - uses: actions/upload-artifact/merge@v4
-        with:
-          name: ui-e3-media
-          pattern: ui-e3-media-*
 
   features:
     name: Each feature of the facade
@@ -168,6 +155,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-hack
@@ -181,6 +170,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.88 --profile minimal
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Tests, benches and doctests too, not only the library (as pragma.component-ecs DECISIONS #40).
       - run: cargo +1.88 test --workspace --all-features --all-targets
       - run: cargo +1.88 test --workspace --all-features --doc
@@ -203,6 +194,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: rustup show
+      # The graph (layers.toml [graph]): no wgpu, one revision each of math, RHI and renderer.
       # The unsafe counter (layers.toml [unsafe_budget]): in a PR, budget growth is checked against
       # the base revision and requires a new DECISIONS.md entry.
       - name: audit

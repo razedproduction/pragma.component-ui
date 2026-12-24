@@ -82,9 +82,10 @@ pub struct BridgeReport {
 /// framebuffer size the UI was laid out for: after a resize the renderer stretches the old frame
 /// until the UI lays out again.
 ///
-/// After a device loss or when attached to another renderer, [`invalidate`](Self::invalidate)
-/// forgets the renderer's state; the next update re-creates every page from the UI's CPU copies
-/// and sends the frame (DECISIONS.md #52). [`release`](Self::release) frees everything.
+/// **A lost device** needs nothing here: `Renderer::recover` restores the pages and the layers
+/// under their ids, and the next update goes on as before (DECISIONS.md #52, #71). To send
+/// everything again to the same renderer, [`release`](Self::release) and update. For another
+/// renderer, [`invalidate`](Self::invalidate) forgets the state of the one before.
 #[derive(Debug)]
 pub struct UiBridge {
     target: RenderTarget,
@@ -264,17 +265,20 @@ impl UiBridge {
         Ok(report)
     }
 
-    /// Forgets the renderer's pages and the last frame without recording anything: after the
-    /// renderer lost its device or when the UI is attached to another renderer. The next
-    /// [`update`](Self::update) re-creates every page from the UI's CPU copies and sends the
-    /// frame.
+    /// Forgets the renderer's pages and the last frame without recording anything: when the UI is
+    /// attached to **another** renderer. The next [`update`](Self::update) creates every page from
+    /// the UI's CPU copies and sends the frame.
+    ///
+    /// Not after a lost device: the same renderer restores the pages, and nothing would free the
+    /// forgotten ones (DECISIONS.md #71). [`release`](Self::release) is for that.
     pub fn invalidate(&mut self) {
         self.atlas.clear();
         self.images.clear();
         self.sent = None;
     }
 
-    /// Frees every page and clears the layer; the bridge starts over afterwards.
+    /// Frees every page and clears the layer; the bridge starts over afterwards: the next
+    /// [`update`](Self::update) sends every page and the frame again.
     pub fn release<C: UiCommands + ?Sized>(&mut self, commands: &mut C) {
         for page in self.atlas.drain(..).flatten() {
             commands.free_ui_texture(page.id);
