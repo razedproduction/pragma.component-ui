@@ -325,7 +325,6 @@ rasterizer gets five times slower.
 **Gaps**
 
 - Nothing is drawn on Windows in CI, and the Direct3D 12 path is not covered anywhere.
-- No real GPU yet: every picture above is lavapipe's.
 - naga is still in the tree. `pragma_rhi` depends on it unconditionally; removing it needs a feature
   there.
 - Only an offscreen surface was drawn to; windows are the engine's to check.
@@ -341,7 +340,7 @@ rasterizer gets five times slower.
 
 #### Acceptance on the GTX 650 under Windows
 
-- [ ] Open. It needs an NVIDIA driver with Vulkan 1.2. PowerShell, from a checkout of the branch;
+- [x] Accepted on 2026-12-24, see below. It needs an NVIDIA driver with Vulkan 1.2. PowerShell, from a checkout of the branch;
       about 10 minutes at most, most of it the first build:
 
 ```powershell
@@ -356,6 +355,18 @@ Every command has to end without an error. Then look at the 1920 by 1080 picture
 `target/gtx650/gallery/GTX_650` and `target/gtx650/mock/GTX_650` (`compare_*.png`: the renderer, the
 software rasterizer, their difference times four), and keep the `time:` lines. With the Vulkan SDK
 installed, the same two examples with `--validation` instead of `--out …` must print no message.
+
+**Result** (2026-12-24, at `0cc7b68`; Windows 10, 8 logical cores). The coordinator read the changes of the
+libraries, tools, CI and GPU tests and found no error in them, and confirmed the first open question by reading the renderer.
+
+- `tests/gpu.rs`: 3 passed. Both examples end without an error at 1920 by 1080 and at their usual size, with equal frames on
+  1 and 4 workers and after a lost device. No message with synchronization validation.
+- **Pictures**: right to the eye. The mean difference to the software rasterizer is that of lavapipe: 0.944 and 1.851 of 255 at the usual
+  size (lavapipe: 0.942 and 1.847). It lies on the edges of glyphs and shapes, which the renderer blends in linear light, and in the
+  mock's viewport texture, which it filters. At 1920 by 1080: 0.277 and 1.295.
+- **Time**, medians per frame at 1920 by 1080: gallery bridge 0.22 ms and `render` 0.35 ms, mock editor 0.74 and 0.76 ms. The longest
+  `render` took 38 ms. This is CPU time; the time on the GPU was not measured.
+- Not checked: a window, its resizing and minimizing. That comes with the engine.
 
 #### What the consumers change
 
