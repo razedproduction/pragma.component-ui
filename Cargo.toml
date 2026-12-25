@@ -33,10 +33,11 @@ pragma_core = "1.1.0"
 # The renderer of the `pragma_ui_renderer` bridge (layer 5, DECISIONS.md #12, #63): unpublished,
 # so a git dependency pinned to a commit (`rev`) and allowed in `deny.toml` `[sources]
 # allow-git`. Only its UI path (`2d`): the provider that reaches a GPU is the application's
-# choice, so no provider is a feature here, and wgpu is never built (DECISIONS.md #71; checked by
-# tools/audit_workspace.py). The commit is renderer `main` after its PR #13; it brings pragma_rhi
-# 9deafd4d and pragma_math e0c633d0 (one revision of each in the whole tree).
-pragma_renderer = { git = "https://github.com/razedproduction/pragma.component-renderer", rev = "fc9af58c157786f5eaf1a283ee4c2f840b24f3e6", version = "=0.0.1", default-features = false, features = ["2d"] }
+# choice, so no provider is a feature here (DECISIONS.md #71, #72). The commit is renderer `main`
+# after its PR #15; it brings pragma_rhi 2.0.0 at 99f00d29, which has native Vulkan and Null only,
+# and pragma_math e0c633d0 (one revision of each in the whole tree; checked by
+# tools/audit_workspace.py).
+pragma_renderer = { git = "https://github.com/razedproduction/pragma.component-renderer", rev = "6bd7baaa5d5441f9809f7da2988941c359704501", version = "=0.0.1", default-features = false, features = ["2d"] }
 
 # External - pure Rust only (deny.toml). Text shaping, font parsing and Unicode crates join the
 # tree with the milestone that uses them (DECISIONS.md #19).

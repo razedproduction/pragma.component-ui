@@ -458,7 +458,6 @@ dependencies = [
  "rustc-hash",
  "spirv",
  "thiserror",
- "unicode-ident",
 ]
 
 [[package]]
@@ -608,7 +607,7 @@ dependencies = [
 [[package]]
 name = "pragma_renderer"
 version = "0.0.1"
-source = "git+https://github.com/razedproduction/pragma.component-renderer?rev=fc9af58c157786f5eaf1a283ee4c2f840b24f3e6#fc9af58c157786f5eaf1a283ee4c2f840b24f3e6"
+source = "git+https://github.com/razedproduction/pragma.component-renderer?rev=6bd7baaa5d5441f9809f7da2988941c359704501#6bd7baaa5d5441f9809f7da2988941c359704501"
 dependencies = [
  "pragma_renderer_2d",
  "pragma_renderer_core",
@@ -617,7 +616,7 @@ dependencies = [
 [[package]]
 name = "pragma_renderer_2d"
 version = "0.0.1"
-source = "git+https://github.com/razedproduction/pragma.component-renderer?rev=fc9af58c157786f5eaf1a283ee4c2f840b24f3e6#fc9af58c157786f5eaf1a283ee4c2f840b24f3e6"
+source = "git+https://github.com/razedproduction/pragma.component-renderer?rev=6bd7baaa5d5441f9809f7da2988941c359704501#6bd7baaa5d5441f9809f7da2988941c359704501"
 dependencies = [
  "pragma_math",
  "pragma_renderer_core",
@@ -627,7 +626,7 @@ dependencies = [
 [[package]]
 name = "pragma_renderer_core"
 version = "0.0.1"
-source = "git+https://github.com/razedproduction/pragma.component-renderer?rev=fc9af58c157786f5eaf1a283ee4c2f840b24f3e6#fc9af58c157786f5eaf1a283ee4c2f840b24f3e6"
+source = "git+https://github.com/razedproduction/pragma.component-renderer?rev=6bd7baaa5d5441f9809f7da2988941c359704501#6bd7baaa5d5441f9809f7da2988941c359704501"
 dependencies = [
  "half",
  "pragma_math",
@@ -638,8 +637,8 @@ dependencies = [
 
 [[package]]
 name = "pragma_rhi"
-version = "1.2.0"
-source = "git+https://github.com/razedproduction/pragma.component-rhi?rev=9deafd4d059f5ce30651aab5b105dde17ace40d1#9deafd4d059f5ce30651aab5b105dde17ace40d1"
+version = "2.0.0"
+source = "git+https://github.com/razedproduction/pragma.component-rhi?rev=99f00d2987da745e64bf9158c67af78c07febaaf#99f00d2987da745e64bf9158c67af78c07febaaf"
 dependencies = [
  "bitflags",
  "naga",
@@ -652,8 +651,8 @@ dependencies = [
 
 [[package]]
 name = "pragma_rhi_vk"
-version = "1.2.0"
-source = "git+https://github.com/razedproduction/pragma.component-rhi?rev=9deafd4d059f5ce30651aab5b105dde17ace40d1#9deafd4d059f5ce30651aab5b105dde17ace40d1"
+version = "2.0.0"
+source = "git+https://github.com/razedproduction/pragma.component-rhi?rev=99f00d2987da745e64bf9158c67af78c07febaaf#99f00d2987da745e64bf9158c67af78c07febaaf"
 dependencies = [
  "ash",
  "naga",
