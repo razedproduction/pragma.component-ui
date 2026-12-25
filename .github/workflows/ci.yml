@@ -155,9 +155,8 @@ jobs:
     timeout-minutes: 15
     env:
       PRAGMA_UI_GPU: lavapipe
-      # Drawing is what is tested here, not link-time optimization.
-      CARGO_PROFILE_RELEASE_LTO: "off"
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      # Most of this job is the build, and it must not outlast `windows-latest`.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     defaults:
       run:
         shell: bash
@@ -189,15 +188,10 @@ jobs:
           # On Windows this driver aligns memory to 16 bytes, but its AVX code needs 32 and crashes.
           echo "GALLIUM_OVERRIDE_CPU_CAPS=sse4.1" >> "$GITHUB_ENV"
       # Pixels against values computed in the test: no expected pictures are needed.
-      - run: cargo test --release -p pragma_ui_renderer --test gpu
-      # The gallery's session, equal on 1 and 4 workers with the device lost on the way, every frame
-      # against the software rasterizer.
-      - run: cargo run --release -p pragma_ui_renderer --example ui_gallery_gpu -- --adapter lavapipe --out target/gpu
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: ui-windows-media
-          path: target/gpu/lavapipe/*.png
+      - run: cargo test -p pragma_ui_renderer --test gpu
+      # The gallery's session, equal on 1 and 4 workers with the device lost on the way. The Linux job
+      # compares it with the software rasterizer, which needs an optimized build.
+      - run: cargo run -p pragma_ui_renderer --example ui_gallery_gpu -- --adapter lavapipe
 
   features:
     name: Each feature of the facade
