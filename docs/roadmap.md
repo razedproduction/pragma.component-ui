@@ -176,7 +176,7 @@ the immediate facade (DECISIONS #56).
 - [ ] World panels: roots rendered to textures, input from ray hits, `pointer_from_ray`
 - [ ] `examples/` workspace with `winit` and a bundled open font: real input, IME, DPI changes,
       resize (DECISIONS #36)
-- [ ] Golden images on lavapipe in CI (WARP cannot run native Vulkan, DECISIONS #71)
+- [ ] Golden images on lavapipe in CI
 
 ## M7 — Tools, accessibility, localization (0.7.0)
 
@@ -324,7 +324,8 @@ rasterizer gets five times slower.
 
 **Gaps**
 
-- Nothing is drawn on Windows in CI, and the Direct3D 12 path is not covered anywhere.
+- Nothing is drawn on Windows in CI, and the Direct3D 12 path is not covered anywhere. (It is drawn there again since
+  DECISIONS #72; Direct3D 12 is gone.)
 - naga is still in the tree. `pragma_rhi` depends on it unconditionally; removing it needs a feature
   there.
 - Only an offscreen surface was drawn to; windows are the engine's to check.
@@ -333,7 +334,7 @@ rasterizer gets five times slower.
 
 | Question | Proposed answer |
 |---|---|
-| `UiRenderer::apply_pages` in the renderer takes the queued page commands and returns at the first device loss, so the rest would be lost (found by reading, not reproduced) | fix it there: put the unprocessed commands back, and update the CPU copy before the upload |
+| `UiRenderer::apply_pages` in the renderer takes the queued page commands and returns at the first device loss, so the rest would be lost (found by reading, not reproduced) | **Answered** (DECISIONS #72): reproduced, and fixed in the renderer at `44de4b4`; `tests/gpu.rs` `pages_survive_a_device_lost_in_their_upload` |
 | UI pages are now kept twice on the CPU, by the UI and by the renderer | an opt-out per page in the renderer, for owners who can resend; not needed before a real memory budget is missed |
 | naga in the default graph | a default-on `validate` feature in `pragma_rhi` that a release build can turn off |
 | CI on a real Windows Vulkan driver | not now: accept by hand below, as the renderer does |

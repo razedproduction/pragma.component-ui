@@ -25,7 +25,7 @@ core's pool and frame graph, so one engine has one scheduler.
 |---|---|---|
 | [pragma.core](https://github.com/razedproduction/pragma.core) | [`pragma_core`](https://crates.io/crates/pragma_core) | Threads, jobs, the frame graph, async tasks |
 | [pragma.component-ecs](https://github.com/razedproduction/pragma.component-ecs) | [`pragma_ecs`](https://crates.io/crates/pragma_ecs) | Entity Component System: systems run as frame-graph tasks |
-| [pragma.component-rhi](https://github.com/razedproduction/pragma.component-rhi) | [`pragma_rhi`](https://crates.io/crates/pragma_rhi) | Render Hardware Interface (native Vulkan; wgpu optional, not used here) |
+| [pragma.component-rhi](https://github.com/razedproduction/pragma.component-rhi) | [`pragma_rhi`](https://crates.io/crates/pragma_rhi) | Render Hardware Interface (native Vulkan, and a null backend) |
 | [pragma.component-renderer](https://github.com/razedproduction/pragma.component-renderer) | `pragma_renderer` | 3D and 2D renderer |
 | [pragma.component-audio](https://github.com/razedproduction/pragma.component-audio) | `pragma_audio` | Spatial audio: mixer, HRTF, occlusion, reflections, pathing |
 | **pragma.component-ui** (this repository) | `pragma_ui` | UI for games and tools: tree, reactive state, styles, layout, text, widgets |
@@ -61,8 +61,8 @@ cargo run --release -p pragma_ui_renderer --example ui_gallery_gpu -- --adapter 
 `--adapter any` takes the first Vulkan 1.2 device, a discrete GPU before others, and
 `--adapter <part of its name>` a certain one; without the option the renderer's null backend
 checks the mesh hashes only. `--size 1920x1080` sets the size, `--validation` runs under the
-Khronos validation layer with synchronization checks and fails on any message. WARP has no Vulkan,
-so Windows needs a GPU with a Vulkan driver (DECISIONS #71).
+Khronos validation layer with synchronization checks and fails on any message. Windows needs a
+Vulkan 1.2 driver; CI draws there with lavapipe (DECISIONS #72).
 
 The editor shell (U5) adds a menu bar and context menus in an overlay, a virtualized list, a tree
 with lazy children, a property grid over the UI's own `Inspect` protocol (edits come back as
