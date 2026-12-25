@@ -424,7 +424,7 @@ know the renderer.
 - [x] UI pages survive a device that is lost while they are uploaded
 - [x] Pictures equal byte for byte
 - [x] CI draws on Windows with lavapipe
-- [ ] The run on the GTX 650 (commands below)
+- [x] The run on the GTX 650 (results and commands below)
 
 **API impact.** None. No public signature changed, and nothing in `crates/*/src`, the examples or
 `tools/` had to change to compile: they already opened `Provider::Native`, and no code named wgpu.
@@ -503,7 +503,7 @@ branch, too.
 
 **Gaps**
 
-- No real GPU here; the commands below were run on Linux with lavapipe in their bash form, not in PowerShell.
+- The session had no real GPU, the coordinator's run is below; the commands below were run on Linux with lavapipe in their bash form, not in PowerShell.
 - On Windows CI draws without the validation layer, without AVX and without a window, not the mock editor, and
   does not compare the gallery with the software rasterizer. Text is compared there between the two runs only.
 - The time on the GPU was not measured.
@@ -514,6 +514,18 @@ branch, too.
 |---|---|
 | `render` is about 0.1 ms slower for the mock since renderer `44de4b4` | the one-line fix above in the renderer; the pin here can follow with its next move. Not a reason to wait |
 | naga in every build | unchanged: a feature of `pragma_rhi`, if a release build ever needs it |
+
+#### Vulkan only: accepted on the GTX 650 — 2026-12-25
+
+Windows 10, driver 475.14, 8 logical cores, `a8bb18c` against `5af9723`, by the coordinator, who also read the change.
+
+- **Pictures** at 1920 by 1080: 495 files of both examples, 0 differ. Equal on 1 and 4 workers, the latter with a lost device. The mean
+  difference to the software rasterizer is that of the previous record: 0.277 (gallery) and 1.295 (mock editor) of 255.
+- **CPU time**, medians of three alternating runs: bridge 217 and 216 µs (gallery), 742 and 741 µs (mock); `render` 351 and 352 µs (gallery),
+  757 and 753 µs (mock). The slower `render` of the mock that the session measured on Linux does not show here.
+- **Tests:** `tests/gpu.rs` 4 passed on the GPU; 201 tests of the workspace and the audit pass on Windows.
+- **Synchronization validation:** `tests/gpu.rs` and both examples without a message.
+- Not checked: a window. That comes with the engine.
 
 #### Vulkan only on the GTX 650: commands
 
