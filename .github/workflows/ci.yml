@@ -2,8 +2,7 @@ name: CI
 
 on:
   push:
-    # The second one for now only: to see this workflow run before there is a pull request.
-    branches: [main, codex/ui-vulkan-only]
+    branches: [main]
   pull_request:
 
 # A new push to a pull request ends the run it supersedes; runs of `main` all finish.
