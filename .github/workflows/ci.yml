@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # The second one for now only: to see this workflow run before there is a pull request.
+    branches: [main, codex/ui-vulkan-only]
   pull_request:
 
 # A new push to a pull request ends the run it supersedes; runs of `main` all finish.
@@ -23,8 +24,8 @@ env:
 # (M6), fuzzing, semver-checks and the bench gate (M8) join in their milestones
 # (docs/roadmap.md), as in pragma.core and pragma.component-rhi.
 #
-# Windows builds everything and runs every test that needs no GPU. Nothing is drawn there: a hosted
-# Windows runner has no Vulkan driver, and WARP is Direct3D 12 only.
+# On Windows `windows-latest` builds everything and runs every test on the null backend, and
+# `windows-pictures` draws with lavapipe, without the validation layer (DECISIONS.md #72).
 #
 # pragma_renderer, pragma_rhi and pragma_math are public git dependencies pinned by `rev`: no
 # token (DECISIONS.md #63). Caches are written by `main` only; pull requests read them.
@@ -148,6 +149,56 @@ jobs:
           path: target/media
           if-no-files-found: error
 
+  windows-pictures:
+    name: Native Vulkan on lavapipe (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PRAGMA_UI_GPU: lavapipe
+      # Drawing is what is tested here, not link-time optimization.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # As the job `windows-pictures` of pragma.component-renderer at 6bd7baa, which has it from
+      # pragma.component-rhi at 99f00d2 (its DECISIONS.md #86). Both archives are pinned and checked.
+      # The jobs of a hosted runner are elevated, and the Vulkan loader then ignores
+      # VK_DRIVER_FILES, so the driver is registered as an installer would do it.
+      - name: Driver and Vulkan loader
+        run: |
+          set -euo pipefail
+          mkdir -p target/driver && cd target/driver
+          curl -fsSL --retry 5 --retry-all-errors -o mesa.7z https://github.com/pal1000/mesa-dist-win/releases/download/25.2.8/mesa3d-25.2.8-release-msvc.7z
+          curl -fsSL --retry 5 --retry-all-errors -o loader.zip https://sdk.lunarg.com/sdk/download/1.4.328.1/windows/VulkanRT-X64-1.4.328.1-Components.zip
+          sha256sum -c <<'EOF'
+          e47cfe0be35f0c40c3d488c0e965d10656154ed55cfdfe4f4d79d4395672dc02 *mesa.7z
+          293efbb2c11e60429df7770f40e3c5c811a7fa42af81de0cc41e8718ddb2b373 *loader.zip
+          EOF
+          7z e -y mesa.7z x64/vulkan_lvp.dll x64/lvp_icd.x86_64.json > /dev/null
+          7z e -y loader.zip VulkanRT-X64-1.4.328.1-Components/x64/vulkan-1.dll > /dev/null
+          ls -l
+          cygpath -w "$PWD" >> "$GITHUB_PATH"
+          MSYS_NO_PATHCONV=1 reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' /v "$(cygpath -w "$PWD/lvp_icd.x86_64.json")" /t REG_DWORD /d 0 /f
+          # On Windows this driver aligns memory to 16 bytes, but its AVX code needs 32 and crashes.
+          echo "GALLIUM_OVERRIDE_CPU_CAPS=sse4.1" >> "$GITHUB_ENV"
+      # Pixels against values computed in the test: no expected pictures are needed.
+      - run: cargo test --release -p pragma_ui_renderer --test gpu
+      # The gallery's session, equal on 1 and 4 workers with the device lost on the way, every frame
+      # against the software rasterizer.
+      - run: cargo run --release -p pragma_ui_renderer --example ui_gallery_gpu -- --adapter lavapipe --out target/gpu
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-windows-media
+          path: target/gpu/lavapipe/*.png
+
   features:
     name: Each feature of the facade
     runs-on: ubuntu-latest
@@ -194,7 +245,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: rustup show
-      # The graph (layers.toml [graph]): no wgpu, one revision each of math, RHI and renderer.
+      # The graph (layers.toml [graph]): no wgpu or Direct3D 12, one revision each of math, RHI and renderer.
       # The unsafe counter (layers.toml [unsafe_budget]): in a PR, budget growth is checked against
       # the base revision and requires a new DECISIONS.md entry.
       - name: audit
