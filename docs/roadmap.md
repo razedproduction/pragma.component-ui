@@ -176,7 +176,7 @@ the immediate facade (DECISIONS #56).
 - [ ] World panels: roots rendered to textures, input from ray hits, `pointer_from_ray`
 - [ ] `examples/` workspace with `winit` and a bundled open font: real input, IME, DPI changes,
       resize (DECISIONS #36)
-- [ ] Golden images on lavapipe in CI (WARP cannot run native Vulkan, DECISIONS #71)
+- [ ] Golden images on lavapipe in CI
 
 ## M7 — Tools, accessibility, localization (0.7.0)
 
@@ -324,7 +324,8 @@ rasterizer gets five times slower.
 
 **Gaps**
 
-- Nothing is drawn on Windows in CI, and the Direct3D 12 path is not covered anywhere.
+- Nothing is drawn on Windows in CI, and the Direct3D 12 path is not covered anywhere. (It is drawn there again since
+  DECISIONS #72; Direct3D 12 is gone.)
 - naga is still in the tree. `pragma_rhi` depends on it unconditionally; removing it needs a feature
   there.
 - Only an offscreen surface was drawn to; windows are the engine's to check.
@@ -333,7 +334,7 @@ rasterizer gets five times slower.
 
 | Question | Proposed answer |
 |---|---|
-| `UiRenderer::apply_pages` in the renderer takes the queued page commands and returns at the first device loss, so the rest would be lost (found by reading, not reproduced) | fix it there: put the unprocessed commands back, and update the CPU copy before the upload |
+| `UiRenderer::apply_pages` in the renderer takes the queued page commands and returns at the first device loss, so the rest would be lost (found by reading, not reproduced) | **Answered** (DECISIONS #72): reproduced, and fixed in the renderer at `44de4b4`; `tests/gpu.rs` `pages_survive_a_device_lost_in_their_upload` |
 | UI pages are now kept twice on the CPU, by the UI and by the renderer | an opt-out per page in the renderer, for owners who can resend; not needed before a real memory budget is missed |
 | naga in the default graph | a default-on `validate` feature in `pragma_rhi` that a release build can turn off |
 | CI on a real Windows Vulkan driver | not now: accept by hand below, as the renderer does |
@@ -369,6 +370,8 @@ libraries, tools, CI and GPU tests and found no error in them, and confirmed the
 - Not checked: a window, its resizing and minimizing. That comes with the engine.
 
 #### What the consumers change
+
+(Done in both since. The next move is under [Vulkan only](#vulkan-only-what-the-consumers-change).)
 
 Read at pragma.component-editor `6c619417` and pragma.engine `d156a986`; neither was changed. A
 scratch copy of the engine with the pins below compiles, all targets, **without a change to its
@@ -411,6 +414,199 @@ know the renderer.
 4. The engine never calls `Renderer::recover`: a lost device ends the program, as before. When it
    does, it must not call `UiBridge::invalidate`.
 5. The Windows build of the engine loses its only automatic run with a window.
+
+### Vulkan only (DECISIONS #72)
+
+**Commits:** branch `codex/ui-vulkan-only`, everything after `5af9723`.
+
+- [x] Renderer `6bd7baa`, RHI 2.0.0 at `99f00d2`, math `e0c633d`: one revision each
+- [x] No wgpu, `gpu-allocator`, `pollster` or `d3d12` in the lock file, checked by the audit
+- [x] UI pages survive a device that is lost while they are uploaded
+- [x] Pictures equal byte for byte
+- [x] CI draws on Windows with lavapipe
+- [x] The run on the GTX 650 (results and commands below)
+
+**API impact.** None. No public signature changed, and nothing in `crates/*/src`, the examples or
+`tools/` had to change to compile: they already opened `Provider::Native`, and no code named wgpu.
+An application that names `pragma_rhi` itself has to move its pin along.
+
+**naga is not gone.** The lock file keeps its 131 packages. `pragma_rhi` 2.0 depends on naga 30.0.1 with
+`spv-in` whatever its features, to read SPIR-V, and `pragma_rhi_vk` with `spv-out`. So `[graph]` cannot forbid
+it; it still allows it through the RHI only. The new names in `forbidden` were tried on the lock file of
+`c6692d1`, which the audit refuses for `gpu-allocator` and `pollster` too.
+
+**The lost device.** `tests/gpu.rs` `pages_survive_a_device_lost_in_their_upload` loses the device after the
+renderer began its frame and before the UI path uploads, with every kind of page command that `UiBridge` records in that
+frame: a dirty rectangle, a page of another size, a new atlas page, a new image, a removed image. Nothing is sent
+again. The picture, the next partial update and the live textures are those of a renderer that lost nothing. At
+`fc9af58` the test fails (the updated rectangle is missing), which reproduces the open question of the previous
+record. The rule about `UiBridge::invalidate` holds: called after such a recovery it draws the same picture and leaves
+all five pages behind, which the test checks.
+
+**Pictures**, `fc9af58` against `6bd7baa` on lavapipe (Mesa 25.2.8), every frame read back:
+
+| | frames | 1 worker, differ | 4 workers, differ |
+|---|---:|---:|---:|
+| `ui_gallery_gpu`, and 3 frames at scale 2 | 134 | 0 | 0 |
+| `editor_mock_gpu` | 338 | 0 | 0 |
+
+The 495 PNG files of both examples are equal byte for byte, at the usual size and at 1920 by 1080, and so are the printed
+counters of every frame (sent, pages, bytes, batches, triangles).
+
+**CPU cost** (lavapipe, 4 runs each, alternating, nothing else running; the range of the medians per frame):
+
+| | bridge before | bridge after | apply and render before | after |
+|---|---|---|---|---|
+| gallery | 124–125 µs | 123–126 µs | 167–202 µs | 186–238 µs |
+| mock editor | 352–360 µs | 356–360 µs | 369–425 µs | 492–512 µs |
+
+The bridge costs the same. **`render` of the mock got about 0.1 ms slower, and the cause is in the renderer**, not in the RHI
+and not on the GPU: on Null it is 0.24 against 0.32 ms. Median of 9 runs on Null, twice, by the commit of the renderer:
+
+| `fc9af58` | `a8bd2b7` | `a016bb4` (RHI 2.0) | `44de4b4` (the fix for lost pages) | `6bd7baa` | `6bd7baa` with `#[inline]` |
+|---|---|---|---|---|---|
+| 241, 250 µs | 239, 262 µs | 237–249 µs | 321, 333 µs | 315–378 µs | 242, 281 µs |
+
+- **Cause.** `UiRenderer::prepare` writes each vertex with `ByteWriter::f32s` (`crates/pragma_renderer_core/src/gpu.rs:512`),
+  which has no `#[inline]`. Until `44de4b4` the compiler inlined it into the loop all the same; since then it calls it
+  per vertex. Callgrind counts 5.19 G instructions for the program at `a016bb4` and 5.88 G at `6bd7baa`, 0.47 G of
+  them in `f32s`, which was no function of its own before.
+- **To see it:** `cargo run --release -p pragma_ui_renderer --example editor_mock_gpu`, the line `time: render`, with the
+  renderer pinned to `a016bb4` and to `44de4b4`.
+- **Proposed fix, in the renderer:** `#[inline]` on `ByteWriter::f32s`. Tried in a scratch copy: last column. Nothing was
+  done about it here.
+
+**CI time**, in seconds:
+
+| | `5af9723` (PR, `main`) | `e54bb3c` | `24966d7` | `ae085a2` |
+|---|---:|---:|---:|---:|
+| The whole run | 274, 276 | 171 | 174 | 142 |
+| `windows-latest` | 270, 273 | 168 | 145 | 129 |
+| `windows-pictures`, new | | 149 | 170 | 107 |
+| The longest job on Linux | 167, 166 | 96 | 119 | 134 |
+| All jobs together | 1,010, 993 | 840 | 886 | 798 |
+
+The steps of the other jobs did not change, so what they gained is the runners' doing. `windows-pictures` was a release
+build at first and once outlasted `windows-latest`. Since `ae085a2` it builds without optimization and does not run the
+software rasterizer, which needs it. It had no cache of its own in these runs; once `main` has written one it should be shorter.
+
+**Checks run.** Here (Linux, 4 cores): fmt; clippy, 201 tests with doctests, and rustdoc, all features; the same tests on 1.88; clippy
+of every feature alone; `cargo deny`; the audit; the headless examples on Null. On lavapipe under the
+validation layer 1.3.275 with synchronization checks, no message: `tests/gpu.rs` and both examples. On GitHub: the whole
+workflow, three times, through a push trigger for this branch that the last commit removes; `ae085a2` is the last commit it ran on, and
+what follows changes text and the trigger only. On Windows, lavapipe (LLVM 21, without
+AVX) gave the same distance to the software rasterizer as on Linux in the first two runs: 0.942 of 255.
+
+**`deny.toml`.** No source and no ban could go: all three siblings are still unpublished. Three licenses that nothing in the
+tree has are gone from the allow list (`Apache-2.0 WITH LLVM-exception`, `BSD-3-Clause`, `ISC`); they were unused before this
+branch, too.
+
+**Gaps**
+
+- The session had no real GPU, the coordinator's run is below; the commands below were run on Linux with lavapipe in their bash form, not in PowerShell.
+- On Windows CI draws without the validation layer, without AVX and without a window, not the mock editor, and
+  does not compare the gallery with the software rasterizer. Text is compared there between the two runs only.
+- The time on the GPU was not measured.
+
+**Open questions**
+
+| Question | Proposed answer |
+|---|---|
+| `render` is about 0.1 ms slower for the mock since renderer `44de4b4` | the one-line fix above in the renderer; the pin here can follow with its next move. Not a reason to wait |
+| naga in every build | unchanged: a feature of `pragma_rhi`, if a release build ever needs it |
+
+#### Vulkan only: accepted on the GTX 650 — 2026-12-25
+
+Windows 10, driver 475.14, 8 logical cores, `a8bb18c` against `5af9723`, by the coordinator, who also read the change.
+
+- **Pictures** at 1920 by 1080: 495 files of both examples, 0 differ. Equal on 1 and 4 workers, the latter with a lost device. The mean
+  difference to the software rasterizer is that of the previous record: 0.277 (gallery) and 1.295 (mock editor) of 255.
+- **CPU time**, medians of three alternating runs: bridge 217 and 216 µs (gallery), 742 and 741 µs (mock); `render` 351 and 352 µs (gallery),
+  757 and 753 µs (mock). The slower `render` of the mock that the session measured on Linux does not show here.
+- **Tests:** `tests/gpu.rs` 4 passed on the GPU; 201 tests of the workspace and the audit pass on Windows.
+- **Synchronization validation:** `tests/gpu.rs` and both examples without a message.
+- Not checked: a window. That comes with the engine.
+
+#### Vulkan only on the GTX 650: commands
+
+PowerShell, from the root of a clean clone, with Python and the Vulkan SDK (for step 4). Close other programs that draw.
+
+```powershell
+git fetch origin main codex/ui-vulkan-only
+# The end is built last: the tests below use it.
+$steps = [ordered]@{ base = "5af9723"; end = "origin/codex/ui-vulkan-only" }
+$examples = "ui_gallery_gpu", "editor_mock_gpu"
+foreach ($s in $steps.Keys) {
+  git switch --detach $steps[$s]
+  cargo build --release -p pragma_ui_renderer --examples
+  New-Item -ItemType Directory -Force target\steps\$s, target\vk | Out-Null
+  foreach ($e in $examples) { Copy-Item target\release\examples\$e.exe target\steps\$s }
+}
+
+# 1. Pictures at 1920 by 1080: 0 files may differ. Each program also compares 1 and 4 workers and loses the device.
+foreach ($s in "base", "end") { foreach ($e in $examples) {
+  & target\steps\$s\$e.exe --adapter "GTX 650" --size 1920x1080 --out target/vk/$s/$e > target\vk\$s.$e.txt
+  if ($LASTEXITCODE) { "FAILED: $s $e" }
+} }
+$base = (Resolve-Path target\vk\base).Path; $end = (Resolve-Path target\vk\end).Path
+$files = @(Get-ChildItem -Recurse -File $base)
+$bad = @($files | Where-Object { (Get-FileHash $_.FullName).Hash -ne (Get-FileHash ($end + $_.FullName.Substring($base.Length))).Hash })
+"$($files.Count) files (495 expected), $($bad.Count) differ"; $bad.FullName
+Select-String "adapter:|equal on|against" target\vk\end.*.txt | ForEach-Object Line
+
+# 2. Times, in turn.
+foreach ($run in 1, 2, 3) { foreach ($s in "base", "end") { foreach ($e in $examples) {
+  & target\steps\$s\$e.exe --adapter "GTX 650" --size 1920x1080 > target\vk\time.$e.$s.$run.txt
+} } }
+Select-String "time: (bridge|render)" target\vk\time.*.txt | ForEach-Object { "$($_.Filename): $($_.Line)" }
+
+# 3. The tests on the GPU.
+$env:PRAGMA_UI_GPU = "GTX 650"
+cargo test --release -p pragma_ui_renderer --test gpu
+
+# 4. The same under the validation layer: each must end with "no message" and synchronization checks on.
+python tools/validated.py -- cargo test --release -p pragma_ui_renderer --test gpu
+foreach ($e in $examples) { & target\steps\end\$e.exe --adapter "GTX 650" --size 1920x1080 --validation | Select-Object -Last 1 }
+Remove-Item Env:PRAGMA_UI_GPU
+```
+
+To look at: `compare_*.png` in `target\vk\end\ui_gallery_gpu\GTX_650` and `target\vk\end\editor_mock_gpu\GTX_650`.
+
+#### Vulkan only: what the consumers change
+
+Read at pragma.component-editor `09c9f8d4` and pragma.engine `530187f6`, both already on native Vulkan; neither was changed.
+Scratch copies with the pins below build **without a change to their code**, and their tests pass, all features, on Null: 112
+in the editor, 80 in the engine. The lock file of the engine then has one revision each of math, RHI, renderer and UI. The engine's
+windows were not opened.
+
+**pragma.component-editor.** Only the pin of `pragma_ui` in `Cargo.toml`, from `5af97230` to the merge of this branch, and the lock
+file. It does not know the renderer.
+
+**pragma.engine**, pins, all in one commit, after the editor's:
+
+- `pragma_renderer`: `fc9af58c` → `6bd7baaa5d5441f9809f7da2988941c359704501`, features as they are.
+- `pragma_rhi`: `9deafd4d` with `version = "=1.2.0"` → `99f00d2987da745e64bf9158c67af78c07febaaf` with `version = "=2.0.0"`. It has to
+  move with the renderer, or two versions of the RHI are in the tree. `default-features = false, features = ["native"]` may stay.
+- `pragma_ui`, `pragma_ui_renderer`: the merge of this branch. `pragma_editor`: the merge of its own pin. `pragma_math` stays.
+- `deny.toml`: nothing. `layers.toml`: may take the longer `forbidden` list from here; naga stays under `only_through`.
+
+**pragma.engine**, code: nothing has to change. Comments that are no longer true:
+
+- `Cargo.toml`: that the default features of `pragma_rhi` and `pragma_renderer` would build wgpu.
+- `crates/pragma_engine_renderer/src/lib.rs`, the `RenderBackend::Window` arm: "`Instance::new` knows no native provider". It
+  opens Vulkan now. `Instance::try_new` with `Provider::Native` stays right.
+- Its `docs/roadmap.md` lists the renderer's bug with UI pages as known; it is fixed. `Gpu::recover` still must not call
+  `UiBridge::invalidate`, and does not.
+
+**Risks**, the worst first:
+
+1. `Instance::new` opens a GPU where it opened none: with the default mask GPUs come first and Null last. A program that relied on
+   it for a headless run now draws on the GPU; use `InstanceDescriptor::null()`. The engine's own calls ask for Null or for no
+   backend.
+2. A lost device in the frame of an upload is now survived in full; run the engine's `--lose-device` once with the new pins, with
+   the validation layer.
+3. The engine can open a window on Windows in CI again, with the driver step of the job `windows-pictures`. Optional, and not
+   tried.
 
 ## Out of scope
 

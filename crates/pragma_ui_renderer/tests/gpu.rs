@@ -1,5 +1,6 @@
 //! The bridge through the real renderer, read back and compared with pixels computed here:
-//! scissor, blending, sRGB, the life of texture pages, text, and a lost device (DECISIONS.md #71).
+//! scissor, blending, sRGB, the life of texture pages, text, and a lost device (DECISIONS.md #71,
+//! #72).
 //!
 //! `PRAGMA_UI_GPU` names the adapter as the examples do (`lavapipe`, `any`, a part of a name) and
 //! makes it required. Without it the tests run on the null backend, which draws nothing: frames,
@@ -18,8 +19,13 @@
 #[path = "../examples/support/gpu.rs"]
 mod gpu;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use pragma_renderer::core::{
-    FrameInput, FrameOutcome, RenderTarget, Renderer, RendererDescriptor, SurfaceDesc, SurfaceId,
+    Criticality, FrameInput, FrameOutcome, InitContext, PrepareContext, RenderError, RenderFeature,
+    RenderGraphBuilder, RenderTarget, Renderer, RendererDescriptor, SurfaceDesc, SurfaceId,
+    ViewDesc,
 };
 use pragma_renderer::d2::UiRenderer;
 use pragma_renderer::pragma_rhi::{Adapter, Instance, ResourceKind};
@@ -37,6 +43,31 @@ type Res<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const SIZE: u32 = 64;
 
+/// Loses the device just before the UI path uploads its pages, when it is told to.
+#[derive(Debug)]
+struct Loss(Arc<AtomicBool>);
+
+impl RenderFeature for Loss {
+    fn name(&self) -> &'static str {
+        "loss"
+    }
+    fn criticality(&self) -> Criticality {
+        Criticality::Optional
+    }
+    fn init(&mut self, _cx: &mut InitContext<'_>) -> Result<(), RenderError> {
+        Ok(())
+    }
+    fn prepare(&mut self, cx: &mut PrepareContext<'_>) -> Result<(), RenderError> {
+        if self.0.swap(false, Ordering::Relaxed) {
+            cx.device().simulate_device_loss();
+        }
+        Ok(())
+    }
+    fn build(&self, _graph: &mut RenderGraphBuilder, _view: &ViewDesc) -> Result<(), RenderError> {
+        Ok(())
+    }
+}
+
 /// A renderer with one offscreen surface and the bridge that draws on it.
 struct Rig {
     renderer: Renderer,
@@ -47,6 +78,8 @@ struct Rig {
     size: (u32, u32),
     /// Whether pixels are drawn: not on the null backend.
     draws: bool,
+    /// Set for the frame in which [`Loss`] takes the device away.
+    loss: Arc<AtomicBool>,
     adapter: Adapter,
     _instance: Instance,
 }
@@ -55,10 +88,12 @@ impl Rig {
     fn new(width: u32, height: u32) -> Res<Self> {
         let name = std::env::var("PRAGMA_UI_GPU").unwrap_or_else(|_| "null".to_owned());
         let (instance, adapter) = gpu::open(&name)?;
+        let loss = Arc::new(AtomicBool::new(false));
         let mut renderer = Renderer::new(
             &adapter,
             &RendererDescriptor::default(),
-            vec![Box::new(UiRenderer::new())],
+            // In this order: the device goes before the UI path prepares.
+            vec![Box::new(Loss(loss.clone())), Box::new(UiRenderer::new())],
         )?;
         let surface = renderer.add_offscreen_surface(&SurfaceDesc {
             width,
@@ -73,6 +108,7 @@ impl Rig {
             input: FrameInput::fixed(0, 1.0 / 30.0),
             size: (width, height),
             draws: name != "null",
+            loss,
             adapter,
             _instance: instance,
         })
@@ -108,6 +144,17 @@ impl Rig {
         self.renderer.simulate_device_loss();
         let lost = self.renderer.render(&self.pool, &self.input);
         assert!(lost.is_err_and(|e| e.is_device_lost()));
+        self.renderer.recover(&self.adapter)?;
+        Ok(())
+    }
+
+    /// Loses the device inside the frame that uploads what was sent; the renderer makes a new one.
+    /// The bridge is told nothing.
+    fn lose_in_upload(&mut self) -> Res {
+        self.loss.store(true, Ordering::Relaxed);
+        let lost = self.renderer.render(&self.pool, &self.input);
+        assert!(lost.is_err_and(|e| e.is_device_lost()));
+        assert!(!self.loss.load(Ordering::Relaxed), "lost before the upload");
         self.renderer.recover(&self.adapter)?;
         Ok(())
     }
@@ -388,5 +435,112 @@ fn a_lost_device_comes_back() -> Res {
     }
     assert_eq!(quiet.textures(), healthy.textures());
     assert_eq!(resent.textures(), healthy.textures());
+    Ok(())
+}
+
+/// An atlas page of one value.
+fn plain(size: u32, value: u8) -> Res<TexturePage> {
+    let texels = vec![value; (size * size) as usize];
+    Ok(TexturePage::from_pixels(
+        size,
+        size,
+        TextureFormat::R8,
+        texels,
+    )?)
+}
+
+/// The base color with the textures over it, side by side in columns of 8 pixels.
+fn columns(textures: &[TextureRef]) -> UiMesh {
+    let mut mesh = UiMesh::new();
+    quad(&mut mesh, ALL, TextureRef::None, BASE_COLOR, FULL);
+    for (i, texture) in textures.iter().enumerate() {
+        let x = i as f32 * 8.0;
+        let column = ([x, 0.0], [x + 8.0, SIZE as f32]);
+        quad(&mut mesh, column, *texture, WHITE, FULL);
+    }
+    mesh
+}
+
+/// The frame in which the device goes carries every kind of page command the bridge records.
+#[test]
+fn pages_survive_a_device_lost_in_their_upload() -> Res {
+    let mut healthy = Rig::new(SIZE, SIZE)?;
+    let mut quiet = Rig::new(SIZE, SIZE)?;
+    let mut forgetful = Rig::new(SIZE, SIZE)?;
+    let report = UiReport::new();
+    let mut images = ImageStore::new();
+    let kept = images.add(1, 1, vec![200, 30, 60, 255])?;
+    let removed = images.add(1, 1, vec![30, 200, 60, 255])?;
+    let mut atlas = vec![plain(8, 0)?, plain(8, 255)?];
+    macro_rules! send {
+        ($mesh:expr, $($rig:expr),+) => {{
+            let textures = UiTextures::new(&atlas, images.entries(), images.removed());
+            let output = UiOutput::new($mesh, Consumed::NONE, &[], &report).with_textures(textures);
+            let sent = [$($rig.send(&output)?),+];
+            atlas.iter_mut().for_each(TexturePage::clear_dirty);
+            images.clear_frame();
+            sent
+        }};
+    }
+    let before = columns(&[
+        TextureRef::Atlas(0),
+        TextureRef::Atlas(1),
+        TextureRef::Image(kept),
+        TextureRef::Image(removed),
+    ]);
+    send!(&before, healthy, quiet, forgetful);
+    let first = healthy.draw()?;
+    assert!(quiet.draw()? == first && forgetful.draw()? == first);
+
+    // An update, another size, two new pages and a removal, all in the frame that is lost.
+    atlas[0].write(0, 2, 8, 2, &[255; 16]);
+    atlas[1] = plain(16, 128)?;
+    atlas.push(plain(4, 255)?);
+    images.remove(removed)?;
+    let added = images.add(1, 1, vec![30, 60, 200, 255])?;
+    let after = columns(&[
+        TextureRef::Atlas(0),
+        TextureRef::Atlas(1),
+        TextureRef::Image(kept),
+        TextureRef::Image(added),
+        TextureRef::Atlas(2),
+    ]);
+    let [sent, ..] = send!(&after, healthy, quiet, forgetful);
+    assert_eq!((sent.pages_updated, sent.pages_recreated), (1, 1));
+    assert_eq!((sent.pages_created, sent.pages_freed), (2, 1));
+    quiet.lose_in_upload()?;
+    forgetful.lose_in_upload()?;
+
+    // Nothing is sent again, and everything is there.
+    let pixels = quiet.draw()?;
+    let half = blend([255; 3], 128.0 / 255.0, BASE);
+    quiet.expect(&pixels, (4, 15), BASE, "above the updated rectangle");
+    quiet.expect(&pixels, (4, 16), [255; 3], "the updated rectangle");
+    quiet.expect(&pixels, (4, 32), BASE, "below the updated rectangle");
+    quiet.expect(&pixels, (12, 32), half, "a page of another size");
+    quiet.expect(&pixels, (20, 32), [200, 30, 60], "an image from before");
+    quiet.expect(&pixels, (28, 32), [30, 60, 200], "a new image");
+    quiet.expect(&pixels, (36, 32), [255; 3], "a new page");
+    assert!(healthy.draw()? == pixels, "after the recovery");
+
+    // The next update finds the page as the bridge left it. `invalidate` is the wrong thing to do:
+    // it draws the same, but the pages that the renderer restored are nobody's from then on.
+    forgetful.bridge.invalidate();
+    atlas[0].write(0, 5, 8, 1, &[255; 8]);
+    let [_, sent, again] = send!(&after, healthy, quiet, forgetful);
+    assert_eq!((sent.pages_updated, sent.pages_created), (1, 0));
+    assert_eq!((again.pages_updated, again.pages_created), (0, 5));
+    let want = healthy.draw()?;
+    healthy.expect(&want, (4, 40), [255; 3], "the second update");
+    assert!(quiet.draw()? == want, "the update after the recovery");
+    assert!(forgetful.draw()? == want, "everything again");
+    // Destroyed textures leave when the frames in flight are done.
+    for _ in 0..4 {
+        for rig in [&mut healthy, &mut quiet, &mut forgetful] {
+            rig.draw()?;
+        }
+    }
+    assert_eq!(quiet.textures(), healthy.textures());
+    assert_eq!(forgetful.textures(), healthy.textures() + 5);
     Ok(())
 }

@@ -35,10 +35,11 @@ pragma_ui_renderer = 5   # the pragma_renderer bridge: UiMesh and texture pages 
 generator = "via pragma_core -> pragma_sync -> loom, only under cfg(loom) (pragma.core DECISIONS #7, #12); never reaches users' binaries (DECISIONS.md #5)"
 
 # What Cargo.lock may hold: every feature, every platform and the dev dependencies
-# (DECISIONS.md #71). A name ending in `*` stands for every name that begins so.
+# (DECISIONS.md #71, #72). A name ending in `*` stands for every name that begins so.
 [graph]
-# The GPU is reached through native Vulkan only.
-forbidden = ["wgpu*"]
+# The GPU is reached through native Vulkan only. The names are those the renderer forbids: wgpu and
+# what came with it.
+forbidden = ["wgpu*", "d3d12*", "gpu-allocator", "pollster"]
 # One revision each, so the types of the bridge's API are those of the renderer's user.
 single = ["pragma_math", "pragma_renderer", "pragma_renderer_core", "pragma_rhi", "pragma_rhi_vk"]
 
@@ -49,5 +50,6 @@ pragma_renderer = ["pragma_ui_renderer"]
 pragma_renderer_core = ["pragma_renderer", "pragma_renderer_2d"]
 pragma_rhi = ["pragma_renderer", "pragma_renderer_core", "pragma_rhi_vk"]
 pragma_rhi_vk = ["pragma_rhi"]
-# pragma_rhi checks SPIR-V with naga whatever the provider, so it cannot be absent.
+# pragma_rhi 2.0 reads and checks SPIR-V with naga, also without `native`, so naga cannot be
+# forbidden (DECISIONS.md #72).
 naga = ["pragma_rhi", "pragma_rhi_vk"]

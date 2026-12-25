@@ -572,16 +572,17 @@ The bridge is a call per frame (`UiBridge::update(&mut commands, &output, layout
 plus setup; it holds no frame logic and does not re-send an unchanged frame. A different renderer implements the same mapping.
 
 The GPU is reached through native Vulkan: the application opens `pragma_rhi`'s
-`Provider::Native` and hands the adapter to the renderer; the bridge sees neither, and wgpu is
-built nowhere (DECISIONS #71, checked by `tools/audit_workspace.py` against `[graph]` in
-`layers.toml`).
+`Provider::Native` and hands the adapter to the renderer; the bridge sees neither. `pragma_rhi`
+has no other provider but Null (DECISIONS #71, #72; `tools/audit_workspace.py` checks `Cargo.lock`
+against `[graph]` in `layers.toml`).
 
-**GPU state loss** (DECISIONS #52, #71): `Renderer::recover` restores the texture pages and the
-layers under the ids they had, so after a lost device the bridge and the `Ui` do nothing. To send
-everything again to the **same** renderer, call `UiBridge::release` and then `update`: the old pages
-are freed and the CPU copies the UI keeps are sent anew. For **another** renderer the bridge forgets
-the one before with `UiBridge::invalidate`. `invalidate` after a recovery of the same renderer
-would leak the pages, since nothing frees the restored ones.
+**GPU state loss** (DECISIONS #52, #71, #72): `Renderer::recover` restores the texture pages and the
+layers under the ids they had, also when the device goes while pages are uploaded, so after a lost
+device the bridge and the `Ui` do nothing. To send everything again to the **same** renderer, call
+`UiBridge::release` and then `update`: the old pages are freed and the CPU copies the UI keeps are
+sent anew. For **another** renderer the bridge forgets the one before with `UiBridge::invalidate`.
+`invalidate` after a recovery of the same renderer would leak the pages, since nothing frees the
+restored ones.
 
 ### Renderer additions (planned upstream work)
 
