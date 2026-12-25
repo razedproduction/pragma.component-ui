@@ -20,7 +20,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioni
   (`warp` is gone), new `--size` and `--validation`, a lost device in the second run, the time of
   every part of the frame.
 - CI draws on lavapipe: on Linux under the validation layer, a job per example, and on Windows
-  without it, the pixel tests and the gallery (artifact `ui-windows-media`). The artifacts `ui-u4b-media` and `ui-e3-media` hold `lavapipe/`
+  without it, the pixel tests and the gallery. The artifacts `ui-u4b-media` and `ui-e3-media` hold `lavapipe/`
   only.
 - `pragma_renderer` pinned to renderer `main` after its PR #6 (`0c6a5d81`, DECISIONS #70): cheaper,
   bounded debug lines; the UI path's API is unchanged.
